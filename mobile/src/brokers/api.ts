@@ -154,6 +154,77 @@ export async function fetchBrokerBridgeHealth(): Promise<BrokerBridgeHealth> {
   }
 }
 
+export type BrokerServersResponse = {
+  ok: boolean;
+  company?: string;
+  servers: string[];
+  total?: number;
+  source?: string;
+  error?: string;
+};
+
+/**
+ * Live MetaQuotes server names via bridge /Search?company=
+ * Falls back to empty list on failure — caller keeps local catalog.
+ */
+export async function searchBrokerServersApi(
+  company: string,
+): Promise<BrokerServersResponse> {
+  const q = String(company || '').trim();
+  if (!q) {
+    return { ok: false, servers: [], error: 'company is required' };
+  }
+  const root = getBrokersApiRoot();
+  const url = new URL('/api/brokers/servers', root || 'http://127.0.0.1');
+  url.searchParams.set('company', q);
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 14000);
+  try {
+    const res = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
+    let data: BrokerServersResponse = { ok: false, servers: [] };
+    try {
+      data = (await res.json()) as BrokerServersResponse;
+    } catch {
+      data = { ok: false, servers: [], error: `Server search failed (${res.status})` };
+    }
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        servers: Array.isArray(data.servers) ? data.servers : [],
+        error:
+          String(data.error || '').trim() ||
+          `Server search failed (${res.status})`,
+        company: data.company || q,
+      };
+    }
+    return {
+      ok: true,
+      company: data.company || q,
+      servers: Array.isArray(data.servers) ? data.servers : [],
+      total: data.total,
+      source: data.source || 'mt5-search',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      servers: [],
+      company: q,
+      error:
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Server search timed out'
+          : err instanceof Error
+            ? `Server search unreachable: ${err.message}`
+            : 'Server search unreachable',
+    };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 export async function connectBrokerApi(input: {
   broker: string;
   server: string;

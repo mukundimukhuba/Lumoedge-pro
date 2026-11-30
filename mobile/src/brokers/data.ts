@@ -5,6 +5,11 @@ export type BrokerRecord = {
   domain?: string;
   region?: 'za' | 'global' | 'prop';
   color: string;
+  /**
+   * MetaQuotes /Search?company= query for live server discovery.
+   * Defaults to broker name when omitted.
+   */
+  searchCompany?: string;
 };
 
 function s(...servers: string[]) {
@@ -18,7 +23,18 @@ export const BROKER_RECORDS: BrokerRecord[] = [
     domain: 'razormarkets.co.za',
     region: 'za',
     color: '#E10600',
+    // Exact MetaQuotes /Search name (mt5rest): RazorMarkets-Live
+    searchCompany: 'Razor Markets',
     servers: s('RazorMarkets-Live'),
+  },
+  {
+    name: 'Accumarkets',
+    domain: 'accumarkets.co.za',
+    region: 'za',
+    color: '#0A6E4F',
+    // Exact MetaQuotes /Search name (mt5rest): Accumarkets-Live
+    searchCompany: 'Accumarkets',
+    servers: s('Accumarkets-Live'),
   },
   {
     name: 'RCG Markets',
@@ -26,6 +42,7 @@ export const BROKER_RECORDS: BrokerRecord[] = [
     region: 'za',
     color: '#0B3D91',
     // Exact MetaQuotes /Search names (droplet mt5rest): RCGMarkets-Real, RCGMarkets-Demo
+    searchCompany: 'RCG',
     servers: s('RCGMarkets-Real', 'RCGMarkets-Demo'),
   },
   {
@@ -187,7 +204,32 @@ export const BROKER_RECORDS: BrokerRecord[] = [
     domain: 'exness.com',
     region: 'global',
     color: '#FFD100',
-    servers: s('Exness-MT5Real', 'Exness-MT5Trial'),
+    // Seed list only — live /api/brokers/servers?company=Exness expands
+    // to every MetaQuotes variant (Exness-MT5Real9, ExnessSC-*, ExnessMU-*, …).
+    searchCompany: 'Exness',
+    servers: s(
+      'Exness-MT5Real',
+      'Exness-MT5Real2',
+      'Exness-MT5Real3',
+      'Exness-MT5Real4',
+      'Exness-MT5Real5',
+      'Exness-MT5Real6',
+      'Exness-MT5Real7',
+      'Exness-MT5Real8',
+      'Exness-MT5Real9',
+      'Exness-MT5Real10',
+      'Exness-MT5Trial',
+      'Exness-MT5Trial2',
+      'Exness-MT5Trial3',
+      'Exness-MT5Trial4',
+      'Exness-MT5Trial5',
+      'ExnessSC-MT5Real',
+      'ExnessSC-MT5Trial',
+      'ExnessMU-MT5Real',
+      'ExnessMU-MT5Trial',
+      'ExnessKE-MT5Real9',
+      'ExnessKE-MT5Trial9',
+    ),
   },
   {
     name: 'FBS',
@@ -453,14 +495,57 @@ export const BROKER_RECORDS: BrokerRecord[] = [
     domain: 'xm.com',
     region: 'global',
     color: '#FF6600',
-    servers: s('XMGlobal-MT5'),
+    searchCompany: 'XM Global',
+    servers: s(
+      'XMGlobal-MT5',
+      'XMGlobal-MT5 2',
+      'XMGlobal-MT5 3',
+      'XMGlobal-MT5 4',
+      'XMGlobal-MT5 5',
+      'XMGlobal-MT5 6',
+      'XMGlobal-MT5 7',
+      'XMGlobal-MT5 8',
+      'XMGlobal-MT5 9',
+      'XMGlobal-MT5 10',
+      'XMTrading-MT5',
+      'XMTrading-MT5 2',
+      'XMTrading-MT5 3',
+    ),
   },
   {
     name: 'XM Global',
     domain: 'xm.com',
     region: 'global',
     color: '#FF6600',
-    servers: s('XMGlobal-MT5'),
+    // Exact MetaQuotes names include spaces: "XMGlobal-MT5 2"
+    searchCompany: 'XM Global',
+    servers: s(
+      'XMGlobal-MT5',
+      'XMGlobal-MT5 2',
+      'XMGlobal-MT5 3',
+      'XMGlobal-MT5 4',
+      'XMGlobal-MT5 5',
+      'XMGlobal-MT5 6',
+      'XMGlobal-MT5 7',
+      'XMGlobal-MT5 8',
+      'XMGlobal-MT5 9',
+      'XMGlobal-MT5 10',
+      'XMGlobal-MT5 11',
+      'XMGlobal-MT5 12',
+      'XMGlobal-MT5 13',
+      'XMGlobal-MT5 14',
+      'XMGlobal-MT5 15',
+      'XMGlobal-MT5 16',
+      'XMGlobal-MT5 17',
+      'XMGlobal-MT5 18',
+      'XMGlobal-MT5 19',
+      'XMGlobal-MT5 20',
+      'XMGlobal-MT5 21',
+      'XMGlobal-MT5 22',
+      'XMGlobalKE-MT5 2',
+      'XMGlobalKE-MT5 4',
+      'XMGlobalKE-MT5 16',
+    ),
   },
   {
     name: 'FTMO',
@@ -516,6 +601,9 @@ const BROKER_ALIASES: Record<string, string> = {
   razor: 'Razor Markets',
   razormarkets: 'Razor Markets',
   razormarket: 'Razor Markets',
+  accumarkets: 'Accumarkets',
+  accumarket: 'Accumarkets',
+  accu: 'Accumarkets',
   rcg: 'RCG Markets',
   rcgmarkets: 'RCG Markets',
   banxso: 'Banxso',
@@ -525,6 +613,7 @@ const BROKER_ALIASES: Record<string, string> = {
   vaultmarkets: 'Vault Markets',
   justmarketssa: 'JustMarkets SA',
   justmarkets: 'JustMarkets',
+  xmglobal: 'XM Global',
 };
 
 export function normalizeBrokerKey(s: string): string {
@@ -631,6 +720,12 @@ function scoreBroker(query: string, name: string): number {
 
 export function getBrokerRecord(name: string): BrokerRecord | undefined {
   return BY_NAME.get(name.toLowerCase());
+}
+
+/** Company string for mt5rest /Search — prefers catalog hint. */
+export function getBrokerSearchCompany(name: string): string {
+  const rec = getBrokerRecord(name);
+  return String(rec?.searchCompany || rec?.name || name || '').trim();
 }
 
 export function getBrokerServers(name: string): string[] {

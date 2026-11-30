@@ -23,6 +23,7 @@ import {
   connectBrokerApi,
   fetchBrokerAccount,
   fetchBrokerBridgeHealth,
+  searchBrokerServersApi,
   searchBrokersApi,
   type BrokerAccount,
   type BrokerBridgeHealth,
@@ -33,6 +34,7 @@ import {
   canUseCustomBroker,
   filterBrokers,
   getBrokerRecord,
+  getBrokerSearchCompany,
   getBrokerServers,
 } from './brokers/data';
 import {
@@ -381,6 +383,9 @@ export function ConnectBrokerScreen() {
   const [error, setError] = useState<string | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [serverPickerOpen, setServerPickerOpen] = useState(false);
+  const [serverFilter, setServerFilter] = useState('');
+  const [liveServers, setLiveServers] = useState<string[] | null>(null);
+  const [serversLoading, setServersLoading] = useState(false);
   const [apiSuggestions, setApiSuggestions] = useState<string[] | null>(null);
   const [apiSource, setApiSource] = useState<'local' | 'upstream' | 'offline'>(
     'local',
@@ -389,15 +394,39 @@ export function ConnectBrokerScreen() {
     null,
   );
   const searchGen = useRef(0);
+  const serverSearchGen = useRef(0);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const bridgePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   /** Active MT5 token for in-flight fetches — cleared on disconnect */
   const activeTokenRef = useRef<string | null>(null);
+  /** Auto-picked catalog server — refresh to live default when Search returns */
+  const autoServerRef = useRef<string>('');
 
-  const servers = useMemo(
+  const localServers = useMemo(
     () => (selected ? getBrokerServers(selected) : []),
     [selected],
   );
+
+  const servers = useMemo(() => {
+    if (!selected) return [];
+    const local = localServers;
+    if (!liveServers?.length) return local;
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const name of [...liveServers, ...local]) {
+      const n = String(name || '').trim();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      out.push(n);
+    }
+    return out;
+  }, [selected, localServers, liveServers]);
+
+  const filteredServers = useMemo(() => {
+    const q = serverFilter.trim().toLowerCase();
+    if (!q) return servers;
+    return servers.filter((s) => s.toLowerCase().includes(q));
+  }, [servers, serverFilter]);
 
   const localSuggestions = useMemo(() => filterBrokers(query, 24), [query]);
   const suggestions = apiSuggestions ?? localSuggestions;
@@ -469,6 +498,42 @@ export function ConnectBrokerScreen() {
     }, 180);
     return () => clearTimeout(t);
   }, [query, selected]);
+
+  // Live MetaQuotes server list via bridge /Search (catalog is fallback)
+  useEffect(() => {
+    if (!selected || connected || restoring) {
+      return;
+    }
+    const company = getBrokerSearchCompany(selected);
+    if (!company) return;
+    const gen = ++serverSearchGen.current;
+    setServersLoading(true);
+    void (async () => {
+      try {
+        const res = await searchBrokerServersApi(company);
+        if (gen !== serverSearchGen.current) return;
+        if (res.ok && res.servers.length > 0) {
+          setLiveServers(res.servers);
+          // Only replace auto-picked catalog default — never clobber custom entry
+          setServer((prev) => {
+            if (!prev.trim() || prev === autoServerRef.current) {
+              const next = res.servers[0] || prev;
+              autoServerRef.current = next;
+              return next;
+            }
+            return prev;
+          });
+        } else {
+          setLiveServers(null);
+        }
+      } catch {
+        if (gen !== serverSearchGen.current) return;
+        setLiveServers(null);
+      } finally {
+        if (gen === serverSearchGen.current) setServersLoading(false);
+      }
+    })();
+  }, [selected, connected, restoring]);
 
   // Live account poll
   useEffect(() => {
@@ -543,7 +608,11 @@ export function ConnectBrokerScreen() {
     setAccount(null);
     setError(null);
     const list = getBrokerServers(name);
-    setServer(list[0] || '');
+    const first = list[0] || '';
+    autoServerRef.current = first;
+    setServer(first);
+    setLiveServers(null);
+    setServerFilter('');
     setServerPickerOpen(false);
     setLogin('');
     setPassword('');
@@ -559,6 +628,9 @@ export function ConnectBrokerScreen() {
     setAccount(null);
     setError(null);
     setServer('');
+    autoServerRef.current = '';
+    setLiveServers(null);
+    setServerFilter('');
     setLogin('');
     setPassword('');
     setServerPickerOpen(false);
@@ -980,7 +1052,20 @@ export function ConnectBrokerScreen() {
             <Text style={styles.sectionLabel}>Credentials</Text>
 
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>Server</Text>
+              <View style={styles.serverLabelRow}>
+                <Text style={styles.fieldLabel}>Server</Text>
+                {serversLoading ? (
+                  <Text style={styles.serverMetaHint}>Refreshing…</Text>
+                ) : liveServers && liveServers.length > 0 ? (
+                  <Text style={styles.serverMetaHint}>
+                    {servers.length} from MetaQuotes
+                  </Text>
+                ) : servers.length > 1 ? (
+                  <Text style={styles.serverMetaHint}>
+                    {servers.length} catalog options
+                  </Text>
+                ) : null}
+              </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Choose server"
@@ -1001,7 +1086,7 @@ export function ConnectBrokerScreen() {
                     setServerPickerOpen(false);
                   }}
                   placeholder={
-                    servers[0] || 'e.g. ICMarkets-Live01'
+                    servers[0] || 'e.g. Exness-MT5Real9'
                   }
                   placeholderTextColor={BASE.dim}
                   autoCapitalize="none"
@@ -1019,6 +1104,10 @@ export function ConnectBrokerScreen() {
                   />
                 ) : null}
               </Pressable>
+              <Text style={styles.serverHelp}>
+                Use the exact name from your MT5 terminal (spaces matter,
+                e.g. XMGlobal-MT5 2). Custom entry is always allowed.
+              </Text>
               {serverPickerOpen && servers.length > 0 ? (
                 <View
                   style={[
@@ -1026,37 +1115,64 @@ export function ConnectBrokerScreen() {
                     { borderColor: hexToRgba(accent, 0.3) },
                   ]}
                 >
-                  {servers.map((s) => (
-                    <Pressable
-                      key={s}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Server ${s}`}
-                      onPress={() => {
-                        setServer(s);
-                        setServerPickerOpen(false);
-                      }}
-                      style={({ pressed }) => [
-                        styles.serverRow,
-                        {
-                          backgroundColor:
-                            s === server
-                              ? hexToRgba(accent, 0.14)
-                              : pressed
-                                ? hexToRgba(accent, 0.08)
-                                : 'transparent',
-                        },
+                  {servers.length > 8 ? (
+                    <TextInput
+                      value={serverFilter}
+                      onChangeText={setServerFilter}
+                      placeholder="Filter servers…"
+                      placeholderTextColor={BASE.dim}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[
+                        styles.serverFilterInput,
+                        { borderColor: hexToRgba(accent, 0.35) },
                       ]}
-                    >
-                      <Text style={styles.serverName}>{s}</Text>
-                      {s === server ? (
-                        <Ionicons
-                          name="checkmark"
-                          size={16}
-                          color={accent}
-                        />
-                      ) : null}
-                    </Pressable>
-                  ))}
+                      accessibilityLabel="Filter servers"
+                    />
+                  ) : null}
+                  <ScrollView
+                    style={styles.serverListScroll}
+                    nestedScrollEnabled
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {filteredServers.map((s) => (
+                      <Pressable
+                        key={s}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Server ${s}`}
+                        onPress={() => {
+                          setServer(s);
+                          setServerPickerOpen(false);
+                          setServerFilter('');
+                        }}
+                        style={({ pressed }) => [
+                          styles.serverRow,
+                          {
+                            backgroundColor:
+                              s === server
+                                ? hexToRgba(accent, 0.14)
+                                : pressed
+                                  ? hexToRgba(accent, 0.08)
+                                  : 'transparent',
+                          },
+                        ]}
+                      >
+                        <Text style={styles.serverName}>{s}</Text>
+                        {s === server ? (
+                          <Ionicons
+                            name="checkmark"
+                            size={16}
+                            color={accent}
+                          />
+                        ) : null}
+                      </Pressable>
+                    ))}
+                    {filteredServers.length === 0 ? (
+                      <Text style={styles.serverEmpty}>
+                        No match — type the exact terminal name above.
+                      </Text>
+                    ) : null}
+                  </ScrollView>
                 </View>
               ) : null}
             </View>
@@ -1343,11 +1459,45 @@ const styles = StyleSheet.create({
       ? ({ outlineStyle: 'none', outlineWidth: 0 } as object)
       : null),
   },
+  serverLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  serverMetaHint: {
+    color: BASE.dim,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  serverHelp: {
+    color: BASE.muted,
+    fontSize: 11,
+    lineHeight: 15,
+  },
   serverList: {
     borderWidth: 1,
     borderRadius: 12,
     backgroundColor: BASE.panel,
     overflow: 'hidden',
+  },
+  serverFilterInput: {
+    margin: 8,
+    marginBottom: 0,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: Platform.OS === 'web' ? 8 : 7,
+    color: BASE.white,
+    fontSize: 13,
+    fontWeight: '600',
+    backgroundColor: 'rgba(0,0,0,0.25)',
+    ...(Platform.OS === 'web'
+      ? ({ outlineStyle: 'none', outlineWidth: 0 } as object)
+      : null),
+  },
+  serverListScroll: {
+    maxHeight: 220,
   },
   serverRow: {
     flexDirection: 'row',
@@ -1356,7 +1506,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 11,
   },
-  serverName: { color: BASE.white, fontSize: 14, fontWeight: '600' },
+  serverName: { color: BASE.white, fontSize: 14, fontWeight: '600', flex: 1 },
+  serverEmpty: {
+    color: BASE.muted,
+    fontSize: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+  },
   errorText: {
     color: BASE.red,
     fontSize: 13,

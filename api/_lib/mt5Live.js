@@ -138,12 +138,119 @@ function humanizeConnectError(raw, { server } = {}) {
     return `Could not finish the MT5 handshake with ${srv}. Check the trading password (not investor). If the password is correct, the broker may be closing API/bridge connections — ask RCG to allowlist the bridge IP, or retry later. (${tech})`;
   }
   if (/server not found|invalid server/i.test(msg)) {
-    return `MT5 server name not found. Use the exact terminal name (e.g. RCGMarkets-Real). (${tech})`;
+    return `MT5 server name not found. Use the exact name from your MT5 terminal (e.g. Exness-MT5Real9, XMGlobal-MT5 2, Accumarkets-Live). (${tech})`;
   }
-  if (/invalid.*(password|account|login)|auth|unauthorized|wrong password/i.test(lower)) {
-    return `Login rejected for ${srv}. Use the trading password (not investor) and confirm login number.`;
+  if (
+    /invalid.*(password|account|login)|auth|unauthorized|wrong password|invalid_account/i.test(
+      lower,
+    )
+  ) {
+    return `Login rejected for ${srv}. Use the trading password (not investor) and confirm login number. If your terminal shows a numbered server (e.g. Exness-MT5Real9 or XMGlobal-MT5 2), pick that exact name.`;
   }
   return tech;
+}
+
+/**
+ * MetaQuotes company Search via mt5rest GET /Search?company=
+ * Returns exact MT server names for ConnectEx. Never invents names.
+ */
+async function searchMt5Servers(company, { timeoutMs = 12000 } = {}) {
+  const q = String(company || '').trim();
+  if (!q) {
+    return { ok: false, status: 400, error: 'company is required', servers: [] };
+  }
+  if (!isMt5Rest()) {
+    return {
+      ok: false,
+      status: 501,
+      error: 'Live MT server Search requires mt5rest BROKER_API_URL',
+      servers: [],
+    };
+  }
+
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const qs = new URLSearchParams({ company: q });
+    const res = await fetch(`${mt5Root()}/Search?${qs.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json, text/plain, */*' },
+      signal: ctrl.signal,
+    });
+    const data = await readJson(res);
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: extractError(data, res.status),
+        servers: [],
+      };
+    }
+    // MetaQuotes Search sometimes returns { message, code } on MQ failures
+    if (
+      data &&
+      typeof data === 'object' &&
+      !Array.isArray(data) &&
+      (data.message || data.code) &&
+      !Array.isArray(data.results)
+    ) {
+      return {
+        ok: false,
+        status: 502,
+        error: extractError(data, 502),
+        servers: [],
+      };
+    }
+    const groups = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.results)
+        ? data.results
+        : [];
+    /** @type {string[]} */
+    const servers = [];
+    const seen = new Set();
+    for (const group of groups) {
+      const rows = Array.isArray(group?.results)
+        ? group.results
+        : Array.isArray(group?.servers)
+          ? group.servers
+          : [];
+      for (const row of rows) {
+        const name = String(
+          (typeof row === 'string' ? row : row?.name || row?.Name || '') || '',
+        ).trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        servers.push(name);
+      }
+    }
+    servers.sort((a, b) => {
+      const score = (n) => {
+        const u = n.toUpperCase();
+        if (/DEMO|TRIAL|TDEMO/.test(u)) return 2;
+        if (/REAL|LIVE|PRODUCTION|PRIMARY/.test(u)) return 0;
+        return 1;
+      };
+      const d = score(a) - score(b);
+      if (d !== 0) return d;
+      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    });
+    return { ok: true, servers, company: q, source: 'mt5-search' };
+  } catch (err) {
+    const aborted = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      status: 502,
+      error: aborted
+        ? 'MT server Search timed out'
+        : err instanceof Error
+          ? err.message || 'Search failed'
+          : 'Search failed',
+      servers: [],
+    };
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 /**
@@ -1059,6 +1166,7 @@ module.exports = {
   fetchLiveSymbols,
   sendLiveOrder,
   probeBridgeHealth,
+  searchMt5Servers,
   mt5Root,
   mt5UpstreamHost,
   mt5EnvConflict,

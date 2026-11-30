@@ -5,6 +5,7 @@
 const BROKERS = [
   // South Africa — MT/forex CFD
   'Razor Markets',
+  'Accumarkets',
   'RCG Markets',
   'Banxso',
   'Scope Markets',
@@ -100,6 +101,9 @@ const BROKER_ALIASES = {
   razor: 'Razor Markets',
   razormarkets: 'Razor Markets',
   razormarket: 'Razor Markets',
+  accumarkets: 'Accumarkets',
+  accumarket: 'Accumarkets',
+  accu: 'Accumarkets',
   rcg: 'RCG Markets',
   rcgmarkets: 'RCG Markets',
   banxso: 'Banxso',
@@ -113,6 +117,7 @@ const BROKER_ALIASES = {
   orangemarkets: 'Orange Markets',
   trade360: 'Trade360 SA',
   avatradesa: 'AVATRADE SA',
+  xmglobal: 'XM Global',
 };
 
 const QUERY_STOPWORDS = new Set([
@@ -221,6 +226,7 @@ function filterBrokers(query, limit = 10) {
   if (!q) {
     const za = [
       'Razor Markets',
+      'Accumarkets',
       'RCG Markets',
       'Banxso',
       'Scope Markets',

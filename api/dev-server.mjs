@@ -13,6 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const listHandler = require(path.join(__dirname, 'brokers', 'index.js'));
 const connectHandler = require(path.join(__dirname, 'brokers', 'connect.js'));
 const healthHandler = require(path.join(__dirname, 'brokers', 'health.js'));
+const serversHandler = require(path.join(__dirname, 'brokers', 'servers.js'));
 const accountHandler = require(path.join(__dirname, 'brokers', 'account.js'));
 const orderHandler = require(path.join(__dirname, 'brokers', 'order.js'));
 const symbolsHandler = require(path.join(__dirname, 'brokers', 'symbols.js'));
@@ -53,6 +54,14 @@ const server = http.createServer(async (req, res) => {
     ) {
       req.url = '/api/brokers/health';
       await healthHandler(req, fakeRes);
+      return;
+    }
+    if (
+      url.pathname === '/api/brokers/servers' ||
+      url.pathname === '/brokers/servers'
+    ) {
+      req.url = `/api/brokers/servers${url.search}`;
+      await serversHandler(req, fakeRes);
       return;
     }
     if (
