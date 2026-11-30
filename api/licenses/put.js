@@ -18,6 +18,8 @@ const {
   assertEmailCanReceiveNewKey,
   MSG_EMAIL_HAS_MENTOR,
 } = require('../_lib/licenseExclusivity');
+const { sendEmail } = require('../_lib/resend');
+const { licenseKeyDeliveryEmail } = require('../_lib/emailTemplates');
 
 /**
  * POST /api/licenses/put
@@ -30,7 +32,52 @@ const {
  * overwrites of another mentor’s EA are rejected.
  * When generate=true (Mentors Portal Generate License Key), challengeToken
  * is required and verified server-side (checkbox HMAC / Turnstile / reCAPTCHA).
+ * On successful generate, best-effort license-key email to assignee
+ * (does not fail the write if Resend is unset / send fails).
  */
+
+async function maybeSendLicenseEmail(keyRow) {
+  if (!keyRow?.assignee_email || !keyRow?.key) {
+    return { ok: false, skipped: true, reason: 'missing_fields' };
+  }
+  try {
+    const built = licenseKeyDeliveryEmail({
+      assigneeName: keyRow.assignee_name || '',
+      assigneeEmail: keyRow.assignee_email,
+      licenseKey: keyRow.key,
+      eaName: keyRow.ea_name || 'EA',
+      licenseDuration: keyRow.license_duration || '',
+      issuedByEmail: keyRow.issued_by_email || keyRow.mentor_id || '',
+    });
+    return await sendEmail({
+      to: keyRow.assignee_email,
+      subject: built.subject,
+      html: built.html,
+      text: built.text,
+      tags: [{ name: 'template', value: 'license_key' }],
+    });
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(
+      '[licenses/put] license email failed:',
+      String(err?.message || err).slice(0, 200),
+    );
+    return { ok: false, error: 'email_exception' };
+  }
+}
+
+function emailMeta(result) {
+  if (!result) return { emailSent: false, emailSkipped: true };
+  return {
+    emailSent: Boolean(result.ok),
+    emailSkipped: Boolean(result.skipped),
+    emailId: result.id || undefined,
+    emailError: result.ok
+      ? undefined
+      : result.code || (result.skipped ? 'not_configured' : 'send_failed'),
+  };
+}
+
 module.exports = async function handler(req, res) {
   applyCors(res);
   if (req.method === 'OPTIONS') {
@@ -398,6 +445,7 @@ module.exports = async function handler(req, res) {
         } catch {
           /* table write succeeded — storage mirror optional */
         }
+        const mail = isGenerate ? await maybeSendLicenseEmail(keyRow) : null;
         return json(res, 200, {
           ok: true,
           via: 'table',
@@ -405,6 +453,7 @@ module.exports = async function handler(req, res) {
           configured: true,
           ea_picture_uri: durableEaPic,
           key_picture_uri: durableKeyPic,
+          ...(isGenerate ? emailMeta(mail) : {}),
         });
       }
       tableError =
@@ -423,6 +472,7 @@ module.exports = async function handler(req, res) {
       ...keyRow,
       ea,
     });
+    const mail = isGenerate ? await maybeSendLicenseEmail(keyRow) : null;
     return json(res, 200, {
       ok: true,
       via: 'storage',
@@ -436,6 +486,7 @@ module.exports = async function handler(req, res) {
         tableError && /PGRST205|schema cache|does not exist/i.test(tableError)
           ? 'Tables missing — wrote to Storage. Apply supabase/migrations/*.sql for relational sync.'
           : undefined,
+      ...(isGenerate ? emailMeta(mail) : {}),
     });
   } catch (err) {
     const rls = err?.code === 'STORAGE_RLS';
