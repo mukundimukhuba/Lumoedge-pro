@@ -27,7 +27,8 @@ module.exports = async function handler(req, res) {
   }
 
   const image = String(body.image || '').split('#')[0];
-  if (!image.startsWith('data:image/')) {
+  // Accept image/jpg + image/png/jpeg/webp aliases — Android pickers vary.
+  if (!/^data:image\//i.test(image)) {
     return json(res, 400, {
       ok: false,
       accuracy: 0,

@@ -7,7 +7,7 @@
  * • TP ladder: 1R / 2R / 3R.
  * • Home Auto Trade gate: accuracy ≥ 85%, live prices, real symbol.
  * • Chart Scanner execute: Buy/Sell signal floor (≥70%) is enough for OrderSend.
- *   Max 3 trades, lot 0.01–1.
+ *   Max 15 trades, lot 0.01–1.
  */
 
 /**
@@ -25,7 +25,7 @@ export const SCAN_SIGNAL_MIN_ACCURACY = 70;
  */
 export const EXECUTE_MIN_ACCURACY = SCAN_SIGNAL_MIN_ACCURACY;
 
-export const MAX_AUTO_TRADES = 3;
+export const MAX_AUTO_TRADES = 15;
 export const LOT_MIN = 0.01;
 export const LOT_MAX = 1;
 

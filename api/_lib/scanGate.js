@@ -135,8 +135,20 @@ function applyConservativeGate(data) {
   return out;
 }
 
+/**
+ * Android / some pickers emit `image/jpg` or omit a real image/* type.
+ * Heal the data-URL header so upstream vision accepts common screenshots.
+ */
+function normalizeScanImageDataUrl(raw) {
+  let image = String(raw || '').split('#')[0];
+  if (!image.startsWith('data:')) return image;
+  image = image.replace(/^data:image\/(?:jpg|pjpeg)(;)/i, 'data:image/jpeg$1');
+  image = image.replace(/^data:image\/x-png(;)/i, 'data:image/png$1');
+  return image;
+}
+
 function buildConservativeScanBody(body) {
-  const image = String(body.image || '').split('#')[0];
+  const image = normalizeScanImageDataUrl(String(body.image || '').split('#')[0]);
   const id = String(body.id || body.token || body.mt5Id || '').trim();
   const payload = {
     image,
@@ -162,6 +174,7 @@ module.exports = {
   VISION_ROOT,
   applyConservativeGate,
   buildConservativeScanBody,
+  normalizeScanImageDataUrl,
   parseSide,
   explainPrices,
 };

@@ -144,8 +144,14 @@ export async function postChartScan(
       : (signalOrOpts as ChartScanOptions) || {};
   const signal = opts.signal;
 
-  const image = String(imageDataUrl || '').split('#')[0];
-  if (!image.startsWith('data:image/')) {
+  let image = String(imageDataUrl || '').split('#')[0];
+  // Heal Android MIME aliases before POST (image/jpg → image/jpeg).
+  image = image.replace(
+    /^data:image\/(?:jpg|pjpeg)(;)/i,
+    'data:image/jpeg$1',
+  );
+  image = image.replace(/^data:image\/x-png(;)/i, 'data:image/png$1');
+  if (!/^data:image\//i.test(image)) {
     return { ok: false, accuracy: 0, error: 'image data URL required' };
   }
 

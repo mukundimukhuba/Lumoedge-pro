@@ -48,6 +48,7 @@ import {
   isSuperAdminEmail,
   normalizeMentorEmail,
 } from './portal/mentorScope';
+import { MAX_AUTO_TRADES } from './scan/strategy';
 import {
   dedupeBrokerSymbols,
   healKnownBrokerSuffix,
@@ -123,7 +124,7 @@ export function normalizeQuoteSetup(input: {
   lot = Math.min(100, Math.max(0.01, Math.round(lot * 100) / 100));
   let trades = Math.round(Number(input.trades));
   if (!Number.isFinite(trades) || trades < 1) trades = 1;
-  trades = Math.min(10, Math.max(1, trades));
+  trades = Math.min(MAX_AUTO_TRADES, Math.max(1, trades));
   return { symbol, lotSize: lot, trades };
 }
 

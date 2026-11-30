@@ -46,6 +46,7 @@ import {
 } from './scan/scannerPersist';
 import {
   EXECUTE_MIN_ACCURACY,
+  MAX_AUTO_TRADES,
   SKIP_REASON,
   buildTpLadder,
   clampLot,
@@ -56,6 +57,10 @@ import {
   strategyBlurb,
   type Side,
 } from './scan/strategy';
+import {
+  assetToChartDataUrl,
+  normalizeChartScanImage,
+} from './scan/chartImage';
 
 const BASE = {
   black: '#000000',
@@ -243,18 +248,23 @@ async function ocrChartImage(uri: string): Promise<OcrResult> {
       raw: `${harness[1]} ${harness[2]}`,
     };
   }
-  try {
-    if (Platform.OS === 'web') {
-      const Tesseract = await import('tesseract.js');
-      const result = await Tesseract.recognize(uri, 'eng', {
-        logger: () => undefined,
-      });
-      return parseMt5Labels(result.data.text || '');
-    }
-  } catch {
-    // fall through
+  // Local OCR needs a DOM-capable runtime (Expo web / Android Chrome).
+  // Native APK skips this and relies on vision /api/scan for the symbol.
+  const canLocalOcr =
+    Platform.OS === 'web' ||
+    (typeof document !== 'undefined' && typeof window !== 'undefined');
+  if (!canLocalOcr || !String(uri || '').startsWith('data:image/')) {
+    return { symbol: null, timeframe: null, raw: '' };
   }
-  return { symbol: null, timeframe: null, raw: '' };
+  try {
+    const Tesseract = await import('tesseract.js');
+    const result = await Tesseract.recognize(uri, 'eng', {
+      logger: () => undefined,
+    });
+    return parseMt5Labels(result.data.text || '');
+  } catch {
+    return { symbol: null, timeframe: null, raw: '' };
+  }
 }
 
 function buildExplanation(
@@ -1049,34 +1059,43 @@ export function ChartScannerScreen() {
   const applyChart = async (uri: string | null) => {
     if (!uri) return;
     const gen = ++ocrGen.current;
-    setChartUri(uri);
     resetSoft();
     setRadarStatus('ANALYSING');
     setStage2('active');
 
     try {
       const started = Date.now();
-      // Brief analysing beat, then detecting
-      await new Promise((r) => setTimeout(r, 500));
+      // Normalize MIME / size / orientation (Android screenshots) before OCR.
+      const normalized = await normalizeChartScanImage(uri);
       if (gen !== ocrGen.current) return;
-      setRadarStatus('DETECTING');
-
-      const detected = await ocrChartImage(uri);
-      const wait = Math.max(0, 700 - (Date.now() - started));
-      if (wait) await new Promise((r) => setTimeout(r, wait));
-      if (gen !== ocrGen.current) return;
-
-      if (!detected.symbol) {
+      if (!normalized || !normalized.startsWith('data:image/')) {
         setDetectError(
-          'Could not read a symbol from this chart. Upload a clear MT5 screenshot with the pair visible.',
+          'Could not open this image. Try a PNG or JPEG MT5 screenshot.',
         );
         setStage2('error');
         setRadarStatus('INITIALISING');
         return;
       }
+      setChartUri(normalized);
 
-      setSymbol(resolveSymbol(detected.symbol));
-      setTimeframe(detected.timeframe);
+      // Brief analysing beat, then detecting
+      await new Promise((r) => setTimeout(r, 500));
+      if (gen !== ocrGen.current) return;
+      setRadarStatus('DETECTING');
+
+      const detected = await ocrChartImage(normalized);
+      const wait = Math.max(0, 700 - (Date.now() - started));
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      if (gen !== ocrGen.current) return;
+
+      if (detected.symbol) {
+        setSymbol(resolveSymbol(detected.symbol));
+        setTimeframe(detected.timeframe);
+      } else {
+        // Native / hard OCR miss: keep the image and let vision /api/scan read labels.
+        setDetectError(null);
+      }
+
       setStage2('done');
       setRadarStatus('ANALYSING');
       setScanPromptOpen(true);
@@ -1228,8 +1247,9 @@ export function ChartScannerScreen() {
       setDetectError(null);
       if (Platform.OS === 'web') {
         // Sync gesture path — do not await permissions before input.click().
+        // Accept common Android screenshot types (PNG/JPEG/WEBP).
         const data = await pickWebFile(
-          'image/*',
+          'image/*,image/png,image/jpeg,image/jpg,image/webp',
           mode === 'camera' ? 'environment' : undefined,
         );
         if (data) await applyChart(data);
@@ -1245,16 +1265,17 @@ export function ChartScannerScreen() {
           mediaTypes: ['images'],
           quality: 0.85,
           base64: true,
+          exif: false,
         });
         if (res.canceled || !res.assets?.[0]) return;
-        const a = res.assets[0];
-        if (a.base64) {
-          await applyChart(
-            `data:${a.mimeType || 'image/jpeg'};base64,${a.base64}`,
+        const dataUrl = await assetToChartDataUrl(res.assets[0]);
+        if (!dataUrl) {
+          setDetectError(
+            'Could not read that screenshot. Try a PNG or JPEG export.',
           );
-        } else {
-          await applyChart(a.uri);
+          return;
         }
+        await applyChart(dataUrl);
         return;
       }
       const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -1265,16 +1286,17 @@ export function ChartScannerScreen() {
       const res = await ImagePicker.launchCameraAsync({
         quality: 0.85,
         base64: true,
+        exif: false,
       });
       if (res.canceled || !res.assets?.[0]) return;
-      const a = res.assets[0];
-      if (a.base64) {
-        await applyChart(
-          `data:${a.mimeType || 'image/jpeg'};base64,${a.base64}`,
+      const dataUrl = await assetToChartDataUrl(res.assets[0]);
+      if (!dataUrl) {
+        setDetectError(
+          'Could not read that photo. Try a PNG or JPEG screenshot.',
         );
-      } else {
-        await applyChart(a.uri);
+        return;
       }
+      await applyChart(dataUrl);
     } catch (err) {
       setDetectError(
         err instanceof Error
@@ -1373,7 +1395,9 @@ export function ChartScannerScreen() {
       setExecutePromptOpen(false);
       return;
     }
-    const tradeCount = clampTrades(parsePositive(executeTradesRaw, 1, 3));
+    const tradeCount = clampTrades(
+      parsePositive(executeTradesRaw, 1, MAX_AUTO_TRADES),
+    );
     setExecuteTradesRaw(String(tradeCount));
     setExecutePromptOpen(false);
     const lotSize = clampLot(parsePositive(lotRaw, 0.01, 1));
@@ -1402,7 +1426,7 @@ export function ChartScannerScreen() {
       parsePositive(lotRaw, quote?.lotSize ?? 0.01, 1),
     );
     const trades = clampTrades(
-      parsePositive(tradesRaw, quote?.trades ?? 1, 3),
+      parsePositive(tradesRaw, quote?.trades ?? 1, MAX_AUTO_TRADES),
     );
     setLotRaw(String(lotSize));
     setTradesRaw(String(trades));

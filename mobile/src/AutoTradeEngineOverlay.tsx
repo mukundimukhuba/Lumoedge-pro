@@ -16,6 +16,8 @@ import {
   AUTO_TRADE_MIN_ACCURACY,
   SKIP_REASON,
   buildTpLadder,
+  clampLot,
+  clampTrades,
   evaluateAutoTradeGate,
   formatPrice,
   formatSkipReasons,
@@ -215,8 +217,8 @@ export function AutoTradeEngineOverlay({
             demo: api.demo,
             entryPrice: api.entryPrice ?? null,
             stopLoss: api.stopLoss ?? null,
-            lotSize: setupPreview?.lotSize ?? lotSize,
-            trades: setupPreview?.trades ?? trades,
+            lotSize: clampLot(setupPreview?.lotSize ?? lotSize),
+            trades: clampTrades(setupPreview?.trades ?? trades),
             requireMt5: true,
             mt5Connected: true,
           });
@@ -304,8 +306,8 @@ export function AutoTradeEngineOverlay({
             lotSize,
             trades,
           });
-        const sendLots = setup?.lotSize ?? lotSize;
-        const sendTrades = setup?.trades ?? trades;
+        const sendLots = clampLot(setup?.lotSize ?? lotSize);
+        const sendTrades = clampTrades(setup?.trades ?? trades);
         const side = chosen.direction === 'sell' ? 'sell' : 'buy';
         const finalGate = evaluateAutoTradeGate({
           accuracy: Number(chosen.accuracy) || 0,
