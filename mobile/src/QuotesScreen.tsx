@@ -469,8 +469,8 @@ function QuotesPanel({
             <Text style={styles.setupTitle}>{promptSym}</Text>
             <Text style={styles.setupHint}>
               {connected
-                ? 'Link this broker symbol for Auto Trade — set lot size and trade count.'
-                : 'Set lot size and how many trades for Auto Trade on this symbol.'}
+                ? 'Link this broker symbol for Auto Trade — set lot size and trade count (1–15).'
+                : 'Set lot size and how many trades (1–15) for Auto Trade on this symbol.'}
             </Text>
             <Text style={styles.setupLabel}>Lot size</Text>
             <TextInput
