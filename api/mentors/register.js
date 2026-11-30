@@ -1,6 +1,8 @@
 const { applyCors, json, readJsonBody } = require('../_lib/cors');
 const { getSupabaseAdmin, sbFetch } = require('../_lib/supabaseAdmin');
 const { normalizeEmail, isSuperAdminEmail } = require('../_lib/superAdmin');
+const { sendEmail } = require('../_lib/resend');
+const { welcomeSignupEmail } = require('../_lib/emailTemplates');
 
 /**
  * POST /api/mentors/register
@@ -8,7 +10,48 @@ const { normalizeEmail, isSuperAdminEmail } = require('../_lib/superAdmin');
  * pending as success when this fails.
  *
  * Body: { email, mentorName, name, contact, passwordHash }
+ * On success, best-effort welcome email (does not fail register if Resend unset).
  */
+
+async function maybeSendWelcome(mentor) {
+  if (!mentor?.email) {
+    return { ok: false, skipped: true, reason: 'missing_email' };
+  }
+  try {
+    const built = welcomeSignupEmail({
+      name: mentor.name || mentor.mentorName || '',
+      mentorName: mentor.mentorName || '',
+      email: mentor.email,
+    });
+    return await sendEmail({
+      to: mentor.email,
+      subject: built.subject,
+      html: built.html,
+      text: built.text,
+      tags: [{ name: 'template', value: 'welcome_signup' }],
+    });
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(
+      '[mentors/register] welcome email failed:',
+      String(err?.message || err).slice(0, 200),
+    );
+    return { ok: false, error: 'email_exception' };
+  }
+}
+
+function emailMeta(result) {
+  if (!result) return { emailSent: false, emailSkipped: true };
+  return {
+    emailSent: Boolean(result.ok),
+    emailSkipped: Boolean(result.skipped),
+    emailId: result.id || undefined,
+    emailError: result.ok
+      ? undefined
+      : result.code || (result.skipped ? 'not_configured' : 'send_failed'),
+  };
+}
+
 module.exports = async function handler(req, res) {
   applyCors(res);
   if (req.method === 'OPTIONS') {
@@ -79,10 +122,13 @@ module.exports = async function handler(req, res) {
       },
     });
     if (rpc.ok && rpc.json && rpc.json.email) {
+      const mentor = mapMentor(rpc.json);
+      const mail = await maybeSendWelcome(mentor);
       return json(res, 200, {
         ok: true,
         via: 'rpc',
-        mentor: mapMentor(rpc.json),
+        mentor,
+        ...emailMeta(mail),
       });
     }
     if (rpc.status !== 404 && rpc.json?.code !== 'PGRST202') {
@@ -133,10 +179,13 @@ module.exports = async function handler(req, res) {
   }
 
   if (ins.ok && Array.isArray(ins.json) && ins.json[0]) {
+    const mentor = mapMentor(ins.json[0]);
+    const mail = await maybeSendWelcome(mentor);
     return json(res, 200, {
       ok: true,
       via: 'table',
-      mentor: mapMentor(ins.json[0]),
+      mentor,
+      ...emailMeta(mail),
     });
   }
 

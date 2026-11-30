@@ -52,6 +52,40 @@ Do not put the service role in Expo `extra` / `EXPO_PUBLIC_*` / client bundles.
 
 If verify fails with `PGRST205`, paste `supabase/migrations/*.sql` into the Supabase SQL editor once (or add `SUPABASE_ACCESS_TOKEN` and re-run apply).
 
+## Resend (transactional email)
+
+Server-only email via the [Resend](https://resend.com) Node SDK (`api/_lib/resend.js`). The API key never ships to the client.
+
+| Name | Where | Used for |
+|------|--------|----------|
+| `RESEND_API_KEY` | **Vercel (required for live send)** | `/api/email/*`, license-key delivery, mentor welcome |
+| `RESEND_FROM` | Vercel (optional) | From address. If unset, falls back to `onboarding@resend.dev` (**Resend test mode**). Production needs a **verified domain** and `RESEND_FROM` set to an address on that domain. |
+
+```bash
+npm install                 # root deps include `resend`
+npm run email:hello         # smoke → mukundimukhuba8@icloud.com (skips if key unset)
+```
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/api/email/test` | Config status only (`configured`, `from`, no secrets) |
+| `POST` | `/api/email/test` | Super-admin Hello World / dry-run (`actorEmail`, optional `to`, `dryRun`) |
+| `POST` | `/api/email/send` | Super-admin template send (`welcome_signup` \| `license_key` \| `hello_world`) |
+
+Automatic hooks (best-effort — key write / register still succeed if email is unset or fails):
+
+- `POST /api/mentors/register` → welcome / signup confirmation
+- `POST /api/licenses/put` with `generate=true` → license key delivery to `assigneeEmail`
+
+**Cursor secrets do not auto-bind to Vercel.** Set `RESEND_API_KEY` (and optionally `RESEND_FROM`) on the Vercel project → **Settings → Environment Variables** for Production + Preview, then **Redeploy**.
+
+```bash
+vercel env add RESEND_API_KEY production
+vercel env add RESEND_FROM production   # e.g. licenses@your-verified-domain.com
+vercel env add RESEND_API_KEY preview
+vercel env add RESEND_FROM preview
+```
+
 ## Brokers API
 
 Serverless routes (never commit credentials):
@@ -73,8 +107,9 @@ On the Vercel project that owns Production set:
 
 1. `SUPABASE_URL` + `SUPABASE_ANON_KEY` — baked into the static client via `mobile/app.config.js`
 2. `SUPABASE_SERVICE_ROLE_KEY` — **server-only** for `/api/licenses/*` (Generate Key cloud sync + Activate worldwide lookup). Never expose this in client env / `EXPO_PUBLIC_*`.
+3. `RESEND_API_KEY` — **server-only** for transactional email. Optional `RESEND_FROM` (verified domain); else `onboarding@resend.dev` test mode.
 
-`/api/*` is served by Vercel functions and excluded from the SPA rewrite. After changing env vars, trigger a new deployment.
+`/api/*` is served by Vercel functions and excluded from the SPA rewrite. After changing env vars, trigger a new deployment. Root `npm install` pulls the `resend` package used by `/api/_lib/resend.js`.
 
 Local static: `npx serve -s . -l 8099` → `http://127.0.0.1:8099/`
 

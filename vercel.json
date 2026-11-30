@@ -1,5 +1,5 @@
 {
-  "installCommand": "npm install --prefix mobile",
+  "installCommand": "npm install && npm install --prefix mobile",
   "buildCommand": "npm run export:web",
   "outputDirectory": "dist-web",
   "functions": {
