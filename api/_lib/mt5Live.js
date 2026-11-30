@@ -150,20 +150,66 @@ function humanizeConnectError(raw, { server } = {}) {
   return tech;
 }
 
+/** Prefer Real/Live before Demo/Trial; numeric-aware within each group. */
+function sortMt5ServerNames(servers) {
+  return [...servers].sort((a, b) => {
+    const score = (n) => {
+      const u = String(n || '').toUpperCase();
+      if (/DEMO|TRIAL|TDEMO/.test(u)) return 2;
+      if (/REAL|LIVE|PRODUCTION|PRIMARY/.test(u)) return 0;
+      return 1;
+    };
+    const d = score(a) - score(b);
+    if (d !== 0) return d;
+    return String(a).localeCompare(String(b), undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  });
+}
+
+function extractMt5ServerRows(group) {
+  const rows = Array.isArray(group?.results)
+    ? group.results
+    : Array.isArray(group?.servers)
+      ? group.servers
+      : [];
+  /** @type {string[]} */
+  const servers = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const name = String(
+      (typeof row === 'string' ? row : row?.name || row?.Name || '') || '',
+    ).trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    servers.push(name);
+  }
+  return sortMt5ServerNames(servers);
+}
+
 /**
  * MetaQuotes company Search via mt5rest GET /Search?company=
- * Returns exact MT server names for ConnectEx. Never invents names.
+ * Returns company entities + each company's exact MT server names (ConnectEx).
+ * Never invents names. Matches MetaQuotes two-step UX (company → servers).
  */
-async function searchMt5Servers(company, { timeoutMs = 12000 } = {}) {
+async function searchMt5Directory(company, { timeoutMs = 12000 } = {}) {
   const q = String(company || '').trim();
   if (!q) {
-    return { ok: false, status: 400, error: 'company is required', servers: [] };
+    return {
+      ok: false,
+      status: 400,
+      error: 'company is required',
+      companies: [],
+      servers: [],
+    };
   }
   if (!isMt5Rest()) {
     return {
       ok: false,
       status: 501,
       error: 'Live MT server Search requires mt5rest BROKER_API_URL',
+      companies: [],
       servers: [],
     };
   }
@@ -183,6 +229,7 @@ async function searchMt5Servers(company, { timeoutMs = 12000 } = {}) {
         ok: false,
         status: res.status,
         error: extractError(data, res.status),
+        companies: [],
         servers: [],
       };
     }
@@ -198,6 +245,7 @@ async function searchMt5Servers(company, { timeoutMs = 12000 } = {}) {
         ok: false,
         status: 502,
         error: extractError(data, 502),
+        companies: [],
         servers: [],
       };
     }
@@ -206,36 +254,31 @@ async function searchMt5Servers(company, { timeoutMs = 12000 } = {}) {
       : Array.isArray(data?.results)
         ? data.results
         : [];
+    /** @type {{ name: string, servers: string[] }[]} */
+    const companies = [];
     /** @type {string[]} */
-    const servers = [];
-    const seen = new Set();
+    const flat = [];
+    const flatSeen = new Set();
     for (const group of groups) {
-      const rows = Array.isArray(group?.results)
-        ? group.results
-        : Array.isArray(group?.servers)
-          ? group.servers
-          : [];
-      for (const row of rows) {
-        const name = String(
-          (typeof row === 'string' ? row : row?.name || row?.Name || '') || '',
-        ).trim();
-        if (!name || seen.has(name)) continue;
-        seen.add(name);
-        servers.push(name);
+      const name = String(
+        group?.companyName || group?.CompanyName || group?.name || '',
+      ).trim();
+      const servers = extractMt5ServerRows(group);
+      if (!name || !servers.length) continue;
+      companies.push({ name, servers });
+      for (const s of servers) {
+        if (flatSeen.has(s)) continue;
+        flatSeen.add(s);
+        flat.push(s);
       }
     }
-    servers.sort((a, b) => {
-      const score = (n) => {
-        const u = n.toUpperCase();
-        if (/DEMO|TRIAL|TDEMO/.test(u)) return 2;
-        if (/REAL|LIVE|PRODUCTION|PRIMARY/.test(u)) return 0;
-        return 1;
-      };
-      const d = score(a) - score(b);
-      if (d !== 0) return d;
-      return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-    });
-    return { ok: true, servers, company: q, source: 'mt5-search' };
+    return {
+      ok: true,
+      company: q,
+      companies,
+      servers: sortMt5ServerNames(flat),
+      source: 'mt5-search',
+    };
   } catch (err) {
     const aborted = err instanceof Error && err.name === 'AbortError';
     return {
@@ -246,11 +289,38 @@ async function searchMt5Servers(company, { timeoutMs = 12000 } = {}) {
         : err instanceof Error
           ? err.message || 'Search failed'
           : 'Search failed',
+      companies: [],
       servers: [],
     };
   } finally {
     clearTimeout(t);
   }
+}
+
+/** Flattened server list helper (kept for callers that only need names). */
+async function searchMt5Servers(company, opts) {
+  const result = await searchMt5Directory(company, opts);
+  if (!result.ok) {
+    return {
+      ok: false,
+      status: result.status,
+      error: result.error,
+      servers: [],
+    };
+  }
+  // When exactly one company matches, return that company's servers only
+  // (MetaQuotes step 2). Multi-company queries keep the flat union.
+  const servers =
+    result.companies.length === 1
+      ? result.companies[0].servers
+      : result.servers;
+  return {
+    ok: true,
+    servers,
+    company: result.company,
+    companies: result.companies,
+    source: result.source,
+  };
 }
 
 /**
@@ -1166,7 +1236,9 @@ module.exports = {
   fetchLiveSymbols,
   sendLiveOrder,
   probeBridgeHealth,
+  searchMt5Directory,
   searchMt5Servers,
+  sortMt5ServerNames,
   mt5Root,
   mt5UpstreamHost,
   mt5EnvConflict,

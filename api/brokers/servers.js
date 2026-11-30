@@ -1,10 +1,16 @@
 const { applyCors, json } = require('../_lib/cors');
-const { searchMt5Servers } = require('../_lib/mt5Live');
+const { searchMt5Directory } = require('../_lib/mt5Live');
 
 /**
  * GET /api/brokers/servers?company=Exness
- * Proxies mt5rest /Search?company= → exact MetaQuotes server names.
- * Never invents servers. Client keeps local catalog as fallback + custom entry.
+ * Proxies mt5rest /Search?company= → MetaQuotes company entities + servers.
+ *
+ * Response mirrors MetaQuotes two-step UX:
+ *   companies: [{ name, servers }]  — pick a company first
+ *   servers: string[]               — that company's servers when exactly one
+ *                                     company matches; otherwise flat union
+ *
+ * Never invents names. Client may keep local catalog as offline fallback.
  */
 async function handler(req, res) {
   applyCors(res);
@@ -27,25 +33,37 @@ async function handler(req, res) {
     return json(res, 400, {
       ok: false,
       error: 'company is required',
+      companies: [],
       servers: [],
     });
   }
 
-  const result = await searchMt5Servers(company, { timeoutMs: 12000 });
+  const result = await searchMt5Directory(company, { timeoutMs: 12000 });
   if (!result.ok) {
     return json(res, result.status || 502, {
       ok: false,
       error: result.error || 'MT server Search failed',
+      companies: [],
       servers: [],
       company: String(company).trim(),
     });
   }
 
+  const companies = Array.isArray(result.companies) ? result.companies : [];
+  const servers =
+    companies.length === 1
+      ? companies[0].servers
+      : Array.isArray(result.servers)
+        ? result.servers
+        : [];
+
   return json(res, 200, {
     ok: true,
     company: result.company,
-    servers: result.servers,
-    total: result.servers.length,
+    companies,
+    servers,
+    totalCompanies: companies.length,
+    total: servers.length,
     source: result.source || 'mt5-search',
   });
 }

@@ -27,6 +27,7 @@ import {
   searchBrokersApi,
   type BrokerAccount,
   type BrokerBridgeHealth,
+  type BrokerMqCompany,
 } from './brokers/api';
 import {
   BROKERS,
@@ -34,7 +35,6 @@ import {
   canUseCustomBroker,
   filterBrokers,
   getBrokerRecord,
-  getBrokerSearchCompany,
   getBrokerServers,
 } from './brokers/data';
 import {
@@ -89,6 +89,17 @@ function formatMoney(n: number, currency?: string): string {
   }
 }
 
+function resolveBrokerVisual(name: string) {
+  const direct = getBrokerRecord(name);
+  if (direct) return direct;
+  const key = name.toLowerCase();
+  if (key.includes('exness')) return getBrokerRecord('Exness');
+  if (key.includes('xmglobal') || key.startsWith('xm ')) return getBrokerRecord('XM Global');
+  if (key.includes('razor')) return getBrokerRecord('Razor Markets');
+  if (key.includes('accumarket')) return getBrokerRecord('Accumarkets');
+  return undefined;
+}
+
 function BrokerMark({
   name,
   size = 28,
@@ -96,8 +107,8 @@ function BrokerMark({
   name: string;
   size?: number;
 }) {
-  const rec = getBrokerRecord(name);
-  const uri = brokerLogoUri(name);
+  const rec = resolveBrokerVisual(name);
+  const uri = rec ? brokerLogoUri(rec.name) : brokerLogoUri(name);
   const [failed, setFailed] = useState(false);
   const letter = (name.trim()[0] || '?').toUpperCase();
   const bg = rec?.color || '#333';
@@ -386,10 +397,14 @@ export function ConnectBrokerScreen() {
   const [serverFilter, setServerFilter] = useState('');
   const [liveServers, setLiveServers] = useState<string[] | null>(null);
   const [serversLoading, setServersLoading] = useState(false);
-  const [apiSuggestions, setApiSuggestions] = useState<string[] | null>(null);
-  const [apiSource, setApiSource] = useState<'local' | 'upstream' | 'offline'>(
-    'local',
+  /** Live MetaQuotes company entities from /Search (step 1) */
+  const [mqCompanies, setMqCompanies] = useState<BrokerMqCompany[] | null>(
+    null,
   );
+  const [apiSuggestions, setApiSuggestions] = useState<string[] | null>(null);
+  const [apiSource, setApiSource] = useState<
+    'local' | 'upstream' | 'mt5-search' | 'offline'
+  >('local');
   const [bridgeHealth, setBridgeHealth] = useState<BrokerBridgeHealth | null>(
     null,
   );
@@ -401,6 +416,8 @@ export function ConnectBrokerScreen() {
   const activeTokenRef = useRef<string | null>(null);
   /** Auto-picked catalog server — refresh to live default when Search returns */
   const autoServerRef = useRef<string>('');
+  /** True when servers came from a MetaQuotes company pick (skip flatten) */
+  const [mqCompanyPicked, setMqCompanyPicked] = useState(false);
 
   const localServers = useMemo(
     () => (selected ? getBrokerServers(selected) : []),
@@ -409,6 +426,8 @@ export function ConnectBrokerScreen() {
 
   const servers = useMemo(() => {
     if (!selected) return [];
+    // MetaQuotes company pick: show that company's terminals only
+    if (liveServers?.length && mqCompanyPicked) return liveServers;
     const local = localServers;
     if (!liveServers?.length) return local;
     const seen = new Set<string>();
@@ -420,7 +439,7 @@ export function ConnectBrokerScreen() {
       out.push(n);
     }
     return out;
-  }, [selected, localServers, liveServers]);
+  }, [selected, localServers, liveServers, mqCompanyPicked]);
 
   const filteredServers = useMemo(() => {
     const q = serverFilter.trim().toLowerCase();
@@ -429,10 +448,17 @@ export function ConnectBrokerScreen() {
   }, [servers, serverFilter]);
 
   const localSuggestions = useMemo(() => filterBrokers(query, 24), [query]);
+  // Prefer MetaQuotes company entities when Search hits (Exness SC/UK/…)
   const suggestions = apiSuggestions ?? localSuggestions;
   const showCustom = useMemo(() => canUseCustomBroker(query), [query]);
   const showSuggest =
     !selected && (searchFocused || query.trim().length > 0);
+
+  const mqCompanyByName = useMemo(() => {
+    const map = new Map<string, BrokerMqCompany>();
+    for (const c of mqCompanies || []) map.set(c.name, c);
+    return map;
+  }, [mqCompanies]);
 
   // Restore MT5 link + cached account instantly; refresh live data in background
   useEffect(() => {
@@ -478,54 +504,114 @@ export function ConnectBrokerScreen() {
     };
   }, []);
 
-  // API search with local fallback
+  // Step 1: MetaQuotes company Search (exnes → Exness (SC) Ltd / …)
+  // Falls back to local catalog when bridge Search misses.
   useEffect(() => {
     if (selected) return;
+    const q = query.trim();
     const gen = ++searchGen.current;
+    if (q.length < 2) {
+      setMqCompanies(null);
+      setApiSuggestions(null);
+      setApiSource('local');
+      return;
+    }
     const t = setTimeout(() => {
       void (async () => {
         try {
-          const res = await searchBrokersApi(query, 24);
+          const mq = await searchBrokerServersApi(q);
           if (gen !== searchGen.current) return;
-          setApiSuggestions(res.brokers);
-          setApiSource(res.source === 'upstream' ? 'upstream' : 'local');
+          if (mq.ok && mq.companies.length > 0) {
+            setMqCompanies(mq.companies);
+            setApiSuggestions(mq.companies.map((c) => c.name));
+            setApiSource('mt5-search');
+            return;
+          }
+          setMqCompanies(null);
+          try {
+            const res = await searchBrokersApi(q, 24);
+            if (gen !== searchGen.current) return;
+            setApiSuggestions(res.brokers);
+            setApiSource(res.source === 'upstream' ? 'upstream' : 'local');
+          } catch {
+            if (gen !== searchGen.current) return;
+            setApiSuggestions(null);
+            setApiSource('offline');
+          }
         } catch {
           if (gen !== searchGen.current) return;
-          setApiSuggestions(null);
-          setApiSource('offline');
+          setMqCompanies(null);
+          try {
+            const res = await searchBrokersApi(q, 24);
+            if (gen !== searchGen.current) return;
+            setApiSuggestions(res.brokers);
+            setApiSource(res.source === 'upstream' ? 'upstream' : 'local');
+          } catch {
+            if (gen !== searchGen.current) return;
+            setApiSuggestions(null);
+            setApiSource('offline');
+          }
         }
       })();
-    }, 180);
+    }, 220);
     return () => clearTimeout(t);
   }, [query, selected]);
 
-  // Live MetaQuotes server list via bridge /Search (catalog is fallback)
+  // Step 2 refresh: exact company → numbered terminals (when not already picked)
   useEffect(() => {
-    if (!selected || connected || restoring) {
-      return;
-    }
-    const company = getBrokerSearchCompany(selected);
-    if (!company) return;
+    if (!selected || connected || restoring) return;
+    if (mqCompanyPicked) return;
+    const company = selected;
     const gen = ++serverSearchGen.current;
     setServersLoading(true);
     void (async () => {
       try {
         const res = await searchBrokerServersApi(company);
         if (gen !== serverSearchGen.current) return;
-        if (res.ok && res.servers.length > 0) {
-          setLiveServers(res.servers);
-          // Only replace auto-picked catalog default — never clobber custom entry
-          setServer((prev) => {
-            if (!prev.trim() || prev === autoServerRef.current) {
-              const next = res.servers[0] || prev;
-              autoServerRef.current = next;
-              return next;
-            }
-            return prev;
-          });
-        } else {
+        if (!res.ok || res.companies.length === 0) {
           setLiveServers(null);
+          return;
         }
+        // Brand umbrella (e.g. local "Exness") → bounce to company entity list
+        const exact = res.companies.find(
+          (c) => c.name.toLowerCase() === company.toLowerCase(),
+        );
+        if (!exact && res.companies.length > 1) {
+          setSelected(null);
+          setMqCompanies(res.companies);
+          setApiSuggestions(res.companies.map((c) => c.name));
+          setApiSource('mt5-search');
+          setLiveServers(null);
+          setMqCompanyPicked(false);
+          setServer('');
+          autoServerRef.current = '';
+          setSearchFocused(true);
+          return;
+        }
+        const companyHit = exact || res.companies[0];
+        if (!companyHit?.servers?.length) {
+          setLiveServers(null);
+          return;
+        }
+        setMqCompanies(res.companies);
+        setMqCompanyPicked(true);
+        setLiveServers(companyHit.servers);
+        if (companyHit.name !== company) {
+          setSelected(companyHit.name);
+          setQuery(companyHit.name);
+        }
+        setServer((prev) => {
+          if (!prev.trim() || prev === autoServerRef.current) {
+            const next = companyHit.servers[0] || prev;
+            autoServerRef.current = next;
+            return next;
+          }
+          if (companyHit.servers.includes(prev)) return prev;
+          const next = companyHit.servers[0] || prev;
+          autoServerRef.current = next;
+          return next;
+        });
+        setServerPickerOpen(true);
       } catch {
         if (gen !== serverSearchGen.current) return;
         setLiveServers(null);
@@ -533,7 +619,7 @@ export function ConnectBrokerScreen() {
         if (gen === serverSearchGen.current) setServersLoading(false);
       }
     })();
-  }, [selected, connected, restoring]);
+  }, [selected, connected, restoring, mqCompanyPicked]);
 
   // Live account poll
   useEffect(() => {
@@ -607,16 +693,31 @@ export function ConnectBrokerScreen() {
     setSessionId(null);
     setAccount(null);
     setError(null);
+    setServerFilter('');
+    setLogin('');
+    setPassword('');
+    void clearMt5Token();
+
+    const mq = mqCompanyByName.get(name);
+    if (mq?.servers?.length) {
+      // MetaQuotes step 2: numbered terminals for the chosen company
+      setMqCompanyPicked(true);
+      setLiveServers(mq.servers);
+      const first = mq.servers[0] || '';
+      autoServerRef.current = first;
+      setServer(first);
+      setServerPickerOpen(true);
+      return;
+    }
+
+    // Local / custom — refresh via Search; may bounce to company entities
+    setMqCompanyPicked(false);
+    setLiveServers(null);
     const list = getBrokerServers(name);
     const first = list[0] || '';
     autoServerRef.current = first;
     setServer(first);
-    setLiveServers(null);
-    setServerFilter('');
     setServerPickerOpen(false);
-    setLogin('');
-    setPassword('');
-    void clearMt5Token();
   };
 
   const clearBroker = () => {
@@ -630,6 +731,8 @@ export function ConnectBrokerScreen() {
     setServer('');
     autoServerRef.current = '';
     setLiveServers(null);
+    setMqCompanyPicked(false);
+    setMqCompanies(null);
     setServerFilter('');
     setLogin('');
     setPassword('');
@@ -782,12 +885,14 @@ export function ConnectBrokerScreen() {
         <Text style={styles.lead}>
           {connected
             ? 'Live MT5 session — balance, equity, and open trades from your linked account.'
-            : `Search forex CFD brokers (SA + global), pick an MT server, then connect a real session${
-                apiSource === 'upstream'
-                  ? ' · live upstream'
-                  : apiSource === 'offline'
-                    ? ' · offline catalog'
-                    : ' · local catalog'
+            : `Search MetaQuotes companies (e.g. Exness (SC) Ltd), pick the numbered MT5 server from your terminal, then connect${
+                apiSource === 'mt5-search'
+                  ? ' · live MetaQuotes'
+                  : apiSource === 'upstream'
+                    ? ' · live upstream'
+                    : apiSource === 'offline'
+                      ? ' · offline catalog'
+                      : ' · local catalog'
               }.`}
         </Text>
 
@@ -886,7 +991,11 @@ export function ConnectBrokerScreen() {
 
         {!restoring && !connected ? (
           <>
-        <Text style={styles.sectionLabel}>Broker</Text>
+        <Text style={styles.sectionLabel}>
+          {apiSource === 'mt5-search' && !selected
+            ? 'Company'
+            : 'Broker'}
+        </Text>
         <View
           style={[
             styles.searchWrap,
@@ -909,12 +1018,17 @@ export function ConnectBrokerScreen() {
               setSessionId(null);
               setAccount(null);
               setError(null);
+              setLiveServers(null);
+              setMqCompanyPicked(false);
+              setServer('');
+              autoServerRef.current = '';
+              setServerPickerOpen(false);
             }}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => {
               setTimeout(() => setSearchFocused(false), 180);
             }}
-            placeholder="Search Razor Markets, RCG, Exness…"
+            placeholder="Search Exness, XM Global, Razor…"
             placeholderTextColor={BASE.dim}
             style={styles.searchInput}
             autoCapitalize="none"
@@ -952,6 +1066,8 @@ export function ConnectBrokerScreen() {
               ) : null}
               {suggestions.map((name, i) => {
                 const rec = getBrokerRecord(name);
+                const mq = mqCompanyByName.get(name);
+                const serverCount = mq?.servers?.length ?? 0;
                 return (
                   <Pressable
                     key={name}
@@ -976,8 +1092,15 @@ export function ConnectBrokerScreen() {
                     <BrokerMark name={name} size={30} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.suggestName}>{name}</Text>
-                      {rec?.region === 'za' ? (
+                      {serverCount > 0 ? (
+                        <Text style={styles.suggestHint}>
+                          {serverCount} MT5 server
+                          {serverCount === 1 ? '' : 's'}
+                        </Text>
+                      ) : rec?.region === 'za' ? (
                         <Text style={styles.suggestHint}>South Africa</Text>
+                      ) : apiSource === 'mt5-search' ? (
+                        <Text style={styles.suggestHint}>MetaQuotes</Text>
                       ) : null}
                     </View>
                     <Ionicons
@@ -1105,8 +1228,9 @@ export function ConnectBrokerScreen() {
                 ) : null}
               </Pressable>
               <Text style={styles.serverHelp}>
-                Use the exact name from your MT5 terminal (spaces matter,
-                e.g. XMGlobal-MT5 2). Custom entry is always allowed.
+                Same list as MetaQuotes: pick the exact numbered terminal
+                (Exness-MT5Real17, XMGlobal-MT5 2). Custom entry always
+                allowed.
               </Text>
               {serverPickerOpen && servers.length > 0 ? (
                 <View
