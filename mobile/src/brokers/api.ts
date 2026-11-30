@@ -154,6 +154,118 @@ export async function fetchBrokerBridgeHealth(): Promise<BrokerBridgeHealth> {
   }
 }
 
+export type BrokerMqCompany = {
+  name: string;
+  servers: string[];
+};
+
+export type BrokerServersResponse = {
+  ok: boolean;
+  company?: string;
+  /** MetaQuotes company entities (step 1) */
+  companies: BrokerMqCompany[];
+  /** Servers for the matched company (step 2) when exactly one company */
+  servers: string[];
+  total?: number;
+  totalCompanies?: number;
+  source?: string;
+  error?: string;
+};
+
+/**
+ * Live MetaQuotes company + server directory via bridge /Search?company=
+ * Returns company entities (Exness (SC) Ltd, …) each with numbered servers.
+ * Falls back to empty on failure — caller keeps local catalog.
+ */
+export async function searchBrokerServersApi(
+  company: string,
+): Promise<BrokerServersResponse> {
+  const q = String(company || '').trim();
+  if (!q) {
+    return {
+      ok: false,
+      companies: [],
+      servers: [],
+      error: 'company is required',
+    };
+  }
+  const root = getBrokersApiRoot();
+  const url = new URL('/api/brokers/servers', root || 'http://127.0.0.1');
+  url.searchParams.set('company', q);
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 14000);
+  try {
+    const res = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
+    let data: BrokerServersResponse = {
+      ok: false,
+      companies: [],
+      servers: [],
+    };
+    try {
+      data = (await res.json()) as BrokerServersResponse;
+    } catch {
+      data = {
+        ok: false,
+        companies: [],
+        servers: [],
+        error: `Server search failed (${res.status})`,
+      };
+    }
+    const companies = Array.isArray(data.companies)
+      ? data.companies
+          .map((c) => ({
+            name: String(c?.name || '').trim(),
+            servers: Array.isArray(c?.servers)
+              ? c.servers.map((s) => String(s || '').trim()).filter(Boolean)
+              : [],
+          }))
+          .filter((c) => c.name && c.servers.length > 0)
+      : [];
+    const servers = Array.isArray(data.servers)
+      ? data.servers.map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        companies,
+        servers,
+        error:
+          String(data.error || '').trim() ||
+          `Server search failed (${res.status})`,
+        company: data.company || q,
+      };
+    }
+    return {
+      ok: true,
+      company: data.company || q,
+      companies,
+      servers,
+      total: data.total ?? servers.length,
+      totalCompanies: data.totalCompanies ?? companies.length,
+      source: data.source || 'mt5-search',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      companies: [],
+      servers: [],
+      company: q,
+      error:
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Server search timed out'
+          : err instanceof Error
+            ? `Server search unreachable: ${err.message}`
+            : 'Server search unreachable',
+    };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 export async function connectBrokerApi(input: {
   broker: string;
   server: string;
