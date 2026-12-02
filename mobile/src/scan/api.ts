@@ -1,39 +1,29 @@
 /**
- * Chart Scanner client → /api/scan (same-origin / brokers-dev) with
- * fallback to https://lumoedge.com/api/scan.
+ * Chart Scanner client → /api/scan (same-origin / brokers-dev / Android
+ * production Vercel) with fallback to https://lumoedge.com/api/scan.
  * Body: { image: data URL, strategy hints, optional MT5 id }.
  * Never embeds API keys in the client. Prefer SKIP over guessing.
  */
 
-import { Platform } from 'react-native';
+import {
+  getApiRoot,
+  LUMOEDGE_VISION_HOST as VISION_HOST,
+} from '../apiRoot';
 import {
   AUTO_TRADE_MIN_ACCURACY,
   SCAN_SIGNAL_MIN_ACCURACY,
   SKIP_REASON,
 } from './strategy';
 
-/** Vision upstream (production host). */
-export const LUMOEDGE_VISION_HOST = 'https://lumoedge.com';
+/** Vision upstream (legacy host) — kept as scan fallback. */
+export const LUMOEDGE_VISION_HOST = VISION_HOST;
 
 /**
  * Prefer same-origin /api/scan on Vercel / static host, brokers-dev on Expo web,
- * otherwise vision host. Matches brokers API root resolution.
+ * production Vercel on Android/iOS. Matches brokers API root resolution.
  */
 export function getScanApiRoot(): string {
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    const { hostname, port, origin } = window.location;
-    if (
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === '[::1]'
-    ) {
-      if (port === '8081' || port === '19006' || port === '8082') {
-        return 'http://127.0.0.1:8787';
-      }
-    }
-    return origin;
-  }
-  return LUMOEDGE_VISION_HOST;
+  return getApiRoot();
 }
 
 /** @deprecated use getScanApiRoot() — kept for callers expecting a constant. */

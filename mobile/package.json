@@ -36,7 +36,11 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "prebuild:android": "expo prebuild --platform android",
+    "run:android": "expo run:android",
+    "eas:apk": "eas-cli build --platform android --profile preview",
+    "eas:aab": "eas-cli build --platform android --profile production"
   },
   "private": true
 }
