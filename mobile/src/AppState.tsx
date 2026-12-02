@@ -384,9 +384,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const easRef = useRef(eas);
   const keysRef = useRef(licenseKeys);
   const activeEaRef = useRef(activeEa);
+  const clientSubRef = useRef(clientSubscription);
   easRef.current = eas;
   keysRef.current = licenseKeys;
   activeEaRef.current = activeEa;
+  clientSubRef.current = clientSubscription;
 
   const applyCatalog = (nextEas: ManagedEa[], nextKeys: LicenseKey[]) => {
     setEas(nextEas);
@@ -663,8 +665,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setSubscriptionReady(true);
         return latest;
       }
-      // Empty remote list → no admin-visible pending. Drop local-only fakes
-      // (do not keep Cape Pulse local rows that never reached the server).
+      // Empty remote list — keep a genuine local row so transient empty answers
+      // (or shutdown stubs) do not bounce pending/approved clients to AccessGate.
+      const localKeep = await readLocal();
+      if (localKeep) {
+        setClientSubscription(localKeep);
+        setSubscriptionReady(true);
+        return localKeep;
+      }
       await dropStaleClientSession();
       if (!activeEaRef.current) {
         setClientSubscription(null);
@@ -673,16 +681,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       return null;
     }
 
-    // Network / API failure — keep a genuine local row only; never invent pending.
+    // Network / API failure — keep a genuine local/in-memory row; never wipe
+    // AccessGate (prior dropStale here kicked users after 503/410 windows).
     const local = await readLocal();
     if (local) {
       setClientSubscription(local);
       setSubscriptionReady(true);
       return local;
     }
-    await dropStaleClientSession();
-    if (!activeEaRef.current) {
-      setClientSubscription(null);
+    if (clientSubRef.current && isGenuineClientSubscription(clientSubRef.current)) {
+      setSubscriptionReady(true);
+      return clientSubRef.current;
     }
     setSubscriptionReady(true);
     return null;
@@ -1564,7 +1573,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   };
 
   // When mentor deletes/revokes a key, kick the client off the EA immediately
-  // and force subscription again.
+  // and force subscription again. Soft/API failures must never wipe AccessGate.
   useEffect(() => {
     if (!activeEa?.licenseKey) return;
     const email = eaAccess?.email?.trim().toLowerCase() || '';

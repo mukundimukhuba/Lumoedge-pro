@@ -123,6 +123,16 @@ module.exports = async function handler(req, res) {
     });
   }
   const all = await listTableAll();
+  // via:'empty' means both RPC and table failed — do NOT report success with
+  // [] or the client will treat it as “no subscription” and wipe AccessGate.
+  if (all.via === 'empty') {
+    return json(res, 503, {
+      ok: false,
+      error: 'Subscription list temporarily unavailable',
+      code: 'list_unavailable',
+      subscriptions: [],
+    });
+  }
   const filtered = all.rows.filter(
     (r) => normalizeEmail(r.client_email) === email,
   );

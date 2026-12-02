@@ -21,12 +21,13 @@ module.exports = async function handler(req, res) {
 
   const admin = getSupabaseAdmin();
   if (!admin.configured) {
+    // Soft-fail: keep client session. Config blips must not kick to AccessGate.
     return json(res, 503, {
       ...safeFailPayload(503, 'supabase admin not configured', {
         code: 'config',
       }),
       configured: false,
-      access: false,
+      access: true,
     });
   }
 
