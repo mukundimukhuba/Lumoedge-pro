@@ -22,6 +22,13 @@ module.exports = ({ config }) => {
     process.env.SUPABASE_ANON_KEY ||
     process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
     '';
+  // Optional override for native → local brokers-dev / preview host.
+  // Default native root is production Vercel (see mobile/src/apiRoot.ts).
+  const apiRoot = String(
+    process.env.EXPO_PUBLIC_API_ROOT || process.env.API_ROOT || '',
+  )
+    .trim()
+    .replace(/\/+$/, '');
 
   return {
     ...config,
@@ -30,6 +37,7 @@ module.exports = ({ config }) => {
       publicWebPath: '/ea-control',
       supabaseUrl: supabaseUrl || undefined,
       supabaseAnonKey: supabaseAnonKey || undefined,
+      apiRoot: apiRoot || undefined,
     },
   };
 };

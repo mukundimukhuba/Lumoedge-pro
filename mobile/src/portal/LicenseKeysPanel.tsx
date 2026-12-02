@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -382,21 +384,43 @@ export function LicenseKeysPanel() {
 
   const onDeleteKey = async (keyId: string, label: string) => {
     const confirmMsg = `Delete license key for ${label}? The client will lose EA access immediately and must subscribe again.`;
-    if (typeof window !== 'undefined') {
-      if (!window.confirm(confirmMsg)) return;
-    }
-    setFlashError(false);
-    setFlash('Deleting license key…');
-    const res = await deleteLicenseKey(keyId);
-    if (!res.ok) {
-      setFlashError(true);
-      setFlash(toSafeUserMessage(res.error, 'portal'));
+    const runDelete = async () => {
+      setFlashError(false);
+      setFlash('Deleting license key…');
+      const res = await deleteLicenseKey(keyId);
+      if (!res.ok) {
+        setFlashError(true);
+        setFlash(toSafeUserMessage(res.error, 'portal'));
+        return;
+      }
+      setFlashError(false);
+      setFlash(
+        'License key deleted. Client access revoked — they must subscribe again.',
+      );
+      if (lastGenerated) setLastGenerated(null);
+      await refreshScopedLicenseKeys({ role: 'mentor', email: mentorEmail });
+    };
+    if (Platform.OS === 'web') {
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.confirm === 'function' &&
+        !window.confirm(confirmMsg)
+      ) {
+        return;
+      }
+      await runDelete();
       return;
     }
-    setFlashError(false);
-    setFlash('License key deleted. Client access revoked — they must subscribe again.');
-    if (lastGenerated) setLastGenerated(null);
-    await refreshScopedLicenseKeys({ role: 'mentor', email: mentorEmail });
+    Alert.alert('Delete license key', confirmMsg, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void runDelete();
+        },
+      },
+    ]);
   };
 
   return (

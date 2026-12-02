@@ -122,3 +122,14 @@ cd .. && node scripts/publish-static.js
 ```
 
 Triple-tap the logo → `/portal` for Mentors Portal.
+
+## Android app (same Expo codebase)
+
+The website and Android client share `mobile/` (Expo SDK 58 + Expo Router). There is no separate native repo — `Lumoedgeapp` on GitHub is empty.
+
+```bash
+cd mobile && npm install && npx expo start
+# press `a` for Android / Expo Go
+```
+
+Native builds hit **https://lumoedgepro.vercel.app** `/api/*` by default. Full run / Android Studio / EAS steps: see [`mobile/README.md`](mobile/README.md).

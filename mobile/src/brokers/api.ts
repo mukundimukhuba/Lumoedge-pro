@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { getApiRoot, PRODUCTION_API_ROOT } from '../apiRoot';
 
 export type BrokersSearchResponse = {
   brokers: string[];
@@ -57,23 +57,11 @@ export type BrokerConnectResponse = {
 /**
  * Resolve API root. Production (Vercel) uses same origin `/api/...`.
  * Local Expo web (:8081) talks to the brokers dev server on :8787.
+ * Android/iOS hits https://lumoedgepro.vercel.app (same as the website).
  * Never embeds credentials in the client.
  */
 export function getBrokersApiRoot(): string {
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    const { hostname, port, origin } = window.location;
-    if (
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === '[::1]'
-    ) {
-      if (port === '8081' || port === '19006' || port === '8082') {
-        return 'http://127.0.0.1:8787';
-      }
-    }
-    return origin;
-  }
-  return '';
+  return getApiRoot();
 }
 
 export async function searchBrokersApi(
@@ -81,7 +69,7 @@ export async function searchBrokersApi(
   limit = 24,
 ): Promise<BrokersSearchResponse> {
   const root = getBrokersApiRoot();
-  const url = new URL('/api/brokers', root || 'http://127.0.0.1');
+  const url = new URL('/api/brokers', root || PRODUCTION_API_ROOT);
   if (query.trim()) url.searchParams.set('q', query.trim());
   url.searchParams.set('limit', String(limit));
   const res = await fetch(url.toString(), {
@@ -109,7 +97,7 @@ export type BrokerBridgeHealth = {
 /** Probe server-side MT5 bridge /health — never treats failure as success. */
 export async function fetchBrokerBridgeHealth(): Promise<BrokerBridgeHealth> {
   const root = getBrokersApiRoot();
-  const url = new URL('/api/brokers/health', root || 'http://127.0.0.1');
+  const url = new URL('/api/brokers/health', root || PRODUCTION_API_ROOT);
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 12000);
   try {
@@ -190,7 +178,7 @@ export async function searchBrokerServersApi(
     };
   }
   const root = getBrokersApiRoot();
-  const url = new URL('/api/brokers/servers', root || 'http://127.0.0.1');
+  const url = new URL('/api/brokers/servers', root || PRODUCTION_API_ROOT);
   url.searchParams.set('company', q);
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 14000);
@@ -273,7 +261,7 @@ export async function connectBrokerApi(input: {
   password: string;
 }): Promise<BrokerConnectResponse> {
   const root = getBrokersApiRoot();
-  const url = new URL('/api/brokers/connect', root || 'http://127.0.0.1');
+  const url = new URL('/api/brokers/connect', root || PRODUCTION_API_ROOT);
   const ctrl = new AbortController();
   // Match server maxDuration (60s) with a little client headroom.
   const t = setTimeout(() => ctrl.abort(), 65000);
@@ -372,7 +360,7 @@ export async function sendBrokerOrder(
   input: BrokerOrderRequest,
 ): Promise<BrokerOrderResponse> {
   const root = getBrokersApiRoot();
-  const url = new URL('/api/brokers/order', root || 'http://127.0.0.1');
+  const url = new URL('/api/brokers/order', root || PRODUCTION_API_ROOT);
   try {
     const res = await fetch(url.toString(), {
       method: 'POST',
@@ -443,7 +431,7 @@ export async function searchBrokerSymbols(
   limit = 48,
 ): Promise<BrokerSymbolsResponse> {
   const root = getBrokersApiRoot();
-  const url = new URL('/api/brokers/symbols', root || 'http://127.0.0.1');
+  const url = new URL('/api/brokers/symbols', root || PRODUCTION_API_ROOT);
   url.searchParams.set('id', mt5Id);
   if (query.trim()) url.searchParams.set('q', query.trim());
   url.searchParams.set('limit', String(limit));
@@ -502,7 +490,7 @@ export async function fetchBrokerAccount(
   opts?: { timeoutMs?: number },
 ): Promise<BrokerAccount> {
   const root = getBrokersApiRoot();
-  const url = new URL('/api/brokers/account', root || 'http://127.0.0.1');
+  const url = new URL('/api/brokers/account', root || PRODUCTION_API_ROOT);
   url.searchParams.set('id', mt5Id);
   const ctrl = new AbortController();
   const timeoutMs = Math.max(1500, opts?.timeoutMs ?? 12000);
