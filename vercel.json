@@ -1,8 +1,27 @@
 {
-  "outputDirectory": "public",
+  "installCommand": "npm install && npm install --prefix mobile",
+  "buildCommand": "npm run export:web",
+  "outputDirectory": "dist-web",
+  "functions": {
+    "api/brokers/connect.js": { "maxDuration": 60 },
+    "api/brokers/health.js": { "maxDuration": 15 },
+    "api/brokers/servers.js": { "maxDuration": 15 },
+    "api/brokers/account.js": { "maxDuration": 30 },
+    "api/brokers/order.js": { "maxDuration": 30 },
+    "api/brokers/symbols.js": { "maxDuration": 30 },
+    "api/scan/index.js": { "maxDuration": 60 },
+    "api/scan/status.js": { "maxDuration": 15 },
+    "api/scan/auto.js": { "maxDuration": 60 }
+  },
   "rewrites": [
+    { "source": "/portal", "destination": "/portal/index.html" },
+    { "source": "/portal/", "destination": "/portal/index.html" },
+    { "source": "/portal/dashboard", "destination": "/portal/dashboard/index.html" },
+    { "source": "/portal/dashboard/", "destination": "/portal/dashboard/index.html" },
+    { "source": "/portal/pending", "destination": "/portal/pending/index.html" },
+    { "source": "/portal/pending/", "destination": "/portal/pending/index.html" },
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|_expo/|assets/|favicon.ico|.*\\..*).*)",
       "destination": "/index.html"
     }
   ]
