@@ -1,11 +1,14 @@
 {
   "outputDirectory": "public",
-  "rewrites": [
-    { "source": "/api", "destination": "/api/gone" },
-    { "source": "/api/:path*", "destination": "/api/gone" },
+  "routes": [
+    { "src": "/api", "dest": "/api/gone" },
+    { "src": "/api/(.*)", "dest": "/api/gone" },
+  {
+      "handle": "filesystem"
+    },
     {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
+      "src": "/(.*)",
+      "dest": "/index.html"
     }
   ]
 }
