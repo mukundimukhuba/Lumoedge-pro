@@ -1,6 +1,8 @@
 {
   "outputDirectory": "public",
   "rewrites": [
+    { "source": "/api", "destination": "/api/gone" },
+    { "source": "/api/:path*", "destination": "/api/gone" },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
