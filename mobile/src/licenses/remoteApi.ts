@@ -348,7 +348,15 @@ export async function activateLicenseRemote(input: {
   }
 }
 
-/** Poll while EA is active — revoked keys / other-device kicks access. */
+/** Codes that mean the client must lose EA / Access session. */
+export const LICENSE_ACCESS_DENY_CODES = new Set([
+  'revoked',
+  'email_mismatch',
+  'active_other_device',
+  'not_found',
+]);
+
+/** Poll while EA is active — only definitive revoke / other-device kicks access. */
 export async function validateLicenseRemote(input: {
   key: string;
   email: string;
@@ -367,13 +375,23 @@ export async function validateLicenseRemote(input: {
       }),
     });
     const data = (await res.json()) as Record<string, unknown>;
-    const access = Boolean(data.access ?? data.ok);
-    if (!res.ok || !access) {
+    const code = data.code ? String(data.code) : undefined;
+    // Prefer explicit access flag; fall back to ok when access omitted.
+    const serverAccess = data.access;
+    const accessFlag =
+      typeof serverAccess === 'boolean'
+        ? serverAccess
+        : Boolean(data.ok);
+    // Soft failures (config, 5xx, gone/shutdown stubs, lookup blips) must keep
+    // the session — otherwise a 10–20 min poll eventually lands on AccessGate.
+    if (!res.ok || !accessFlag) {
+      const definitiveDeny =
+        Boolean(code) && LICENSE_ACCESS_DENY_CODES.has(code as string);
       return {
         ok: false,
-        access: false,
+        access: !definitiveDeny,
         error: safeMessageFromApiBody(data, 'generic'),
-        code: data.code ? String(data.code) : undefined,
+        code,
         configured: data.configured !== false,
       };
     }

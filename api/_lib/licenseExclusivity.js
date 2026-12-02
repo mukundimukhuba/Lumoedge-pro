@@ -75,6 +75,7 @@ async function assertEmailCanReceiveNewKey(assigneeEmail, opts = {}) {
 }
 
 async function loadKeyByNormalized(keyNorm) {
+  let sawTransportError = false;
   // RPC
   try {
     const rpc = await sbFetch('/rest/v1/rpc/lookup_license_key', {
@@ -84,8 +85,10 @@ async function loadKeyByNormalized(keyNorm) {
     if (rpc.ok && Array.isArray(rpc.json) && rpc.json.length) {
       return { row: rpc.json[0], via: 'rpc' };
     }
+    // Non-404 upstream failures should not look like “revoked”.
+    if (!rpc.ok && rpc.status >= 500) sawTransportError = true;
   } catch {
-    /* continue */
+    sawTransportError = true;
   }
   try {
     const sel = await sbFetch(
@@ -96,8 +99,9 @@ async function loadKeyByNormalized(keyNorm) {
     if (sel.ok && Array.isArray(sel.json) && sel.json.length) {
       return { row: sel.json[0], via: 'table' };
     }
+    if (!sel.ok && sel.status >= 500) sawTransportError = true;
   } catch {
-    /* continue */
+    sawTransportError = true;
   }
   try {
     const stored = await storageGetJson(`catalog/keys/${keyNorm}.json`);
@@ -105,9 +109,13 @@ async function loadKeyByNormalized(keyNorm) {
       return { row: stored, via: 'storage' };
     }
   } catch {
-    /* ignore */
+    sawTransportError = true;
   }
-  return { row: null, via: null };
+  return {
+    row: null,
+    via: null,
+    lookupError: sawTransportError ? 'upstream' : null,
+  };
 }
 
 /**
@@ -300,8 +308,28 @@ async function validateKeyOnDevice({ rawKey, clientEmail, deviceId }) {
     };
   }
 
-  const { row } = await loadKeyByNormalized(keyNorm);
-  if (!row || !isLiveKey(row)) {
+  const { row, lookupError } = await loadKeyByNormalized(keyNorm);
+  // Transient Supabase/storage blips must NOT look like a revoke — the client
+  // polls every ~12s and would otherwise wipe Access back to the register gate.
+  if (!row && lookupError) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'License lookup temporarily unavailable',
+      code: 'lookup_unavailable',
+      access: true,
+    };
+  }
+  if (!row) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'License key not found',
+      code: 'not_found',
+      access: false,
+    };
+  }
+  if (!isLiveKey(row)) {
     return {
       ok: false,
       status: 403,
