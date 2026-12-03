@@ -20,10 +20,53 @@ const SKIP_REASON = {
   BOUNCE_AGAINST: 'SKIP: bounce against session — prefer no trade',
   FLAT_SESSION: 'SKIP: flat session — no trade',
   REVERSE_SESSION: 'SKIP: last bars reverse session — no trade',
+  WEAK_MOVE: 'SKIP: session move too weak — prefer no trade',
   API_UNCLEAR: 'SKIP: scanner unclear / low conviction',
 };
 
-const VISION_ROOT = 'https://lumoedge.com';
+/** Legacy host — marketing site now; /api/scan* returns 404 HTML. */
+const LEGACY_VISION_HOST = 'https://lumoedge.com';
+
+function normalizeVisionRoot(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/\/+$/, '');
+}
+
+/**
+ * Optional external vision hosts from env only.
+ * Do NOT fall back to lumoedge.com — it 404s and caused perpetual Auto Scan unavailable.
+ */
+function visionRoots() {
+  const roots = [];
+  const seen = new Set();
+  const push = (v) => {
+    const root = normalizeVisionRoot(v);
+    if (!root || seen.has(root)) return;
+    // Skip known-dead host unless explicitly forced via VISION_ALLOW_LEGACY=1
+    if (
+      /lumoedge\.com$/i.test(root.replace(/^https?:\/\//, '').split('/')[0]) &&
+      String(process.env.VISION_ALLOW_LEGACY || '').trim() !== '1'
+    ) {
+      return;
+    }
+    seen.add(root);
+    roots.push(root);
+  };
+  push(process.env.VISION_API_URL);
+  push(process.env.LUMOEDGE_VISION_URL);
+  if (String(process.env.VISION_ALLOW_LEGACY || '').trim() === '1') {
+    push(LEGACY_VISION_HOST);
+  }
+  return roots;
+}
+
+/** @deprecated Prefer visionRoots() + local liveScan. Kept for callers. */
+const VISION_ROOT =
+  visionRoots()[0] ||
+  (String(process.env.VISION_ALLOW_LEGACY || '').trim() === '1'
+    ? LEGACY_VISION_HOST
+    : '');
 
 function parseSide(raw) {
   const s = String(raw || '').toLowerCase();
@@ -211,6 +254,8 @@ module.exports = {
   SCAN_SIGNAL_MIN_ACCURACY,
   SKIP_REASON,
   VISION_ROOT,
+  LEGACY_VISION_HOST,
+  visionRoots,
   applyConservativeGate,
   buildConservativeScanBody,
   normalizeScanImageDataUrl,

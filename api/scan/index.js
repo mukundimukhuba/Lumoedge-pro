@@ -1,13 +1,36 @@
 const { applyCors, json, readJsonBody } = require('../_lib/cors');
 const {
-  VISION_ROOT,
   applyConservativeGate,
   buildConservativeScanBody,
+  SKIP_REASON,
 } = require('../_lib/scanGate');
+const {
+  scanSymbolOnTimeframes,
+  tryVisionUpstream,
+  normalizeTfLabel,
+} = require('../_lib/liveScan');
 
 /**
- * POST /api/scan — proxy to lumoedge.com vision with conservative payload + gate.
- * Body: { image, id? }. Never invents prices; prefers SKIP.
+ * Extract OCR hint the client may append as `#edgesocr=SYMBOL|TF`.
+ */
+function parseEdgesOcr(rawImage) {
+  const full = String(rawImage || '');
+  const hash = full.includes('#') ? full.slice(full.indexOf('#') + 1) : '';
+  const m = /(?:^|&)edgesocr=([^&]+)/i.exec(hash);
+  if (!m) return { symbol: null, timeframe: null };
+  const parts = decodeURIComponent(m[1])
+    .split('|')
+    .map((p) => String(p || '').trim());
+  const symbol = parts[0] ? parts[0].replace(/\s+/g, '') : null;
+  const timeframe = normalizeTfLabel(parts[1]);
+  return { symbol, timeframe };
+}
+
+/**
+ * POST /api/scan — Chart Scanner.
+ * Primary path: OCR/client symbol + live MT5 candles (same engine as Auto Scan).
+ * Optional VISION_API_URL upstream for image vision when configured.
+ * Never invents prices; prefers SKIP.
  */
 module.exports = async function handler(req, res) {
   applyCors(res);
@@ -26,8 +49,8 @@ module.exports = async function handler(req, res) {
     return json(res, 400, { ok: false, accuracy: 0, error: 'Invalid JSON body' });
   }
 
-  const image = String(body.image || '').split('#')[0];
-  // Accept image/jpg + image/png/jpeg/webp aliases — Android pickers vary.
+  const rawImage = String(body.image || '');
+  const image = rawImage.split('#')[0];
   if (!/^data:image\//i.test(image)) {
     return json(res, 400, {
       ok: false,
@@ -36,42 +59,77 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  const payload = buildConservativeScanBody(body);
+  const ocr = parseEdgesOcr(rawImage);
+  const symbol = String(body.symbol || body.ticker || ocr.symbol || '')
+    .trim()
+    .replace(/\s+/g, '');
+  const timeframe = normalizeTfLabel(
+    body.timeframe || body.tf || ocr.timeframe,
+  );
+  const id = String(body.id || body.token || body.mt5Id || '').trim();
+
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 55_000);
 
   try {
-    const upstream = await fetch(`${VISION_ROOT}/api/scan`, {
+    // Prefer optional vision when configured (true image analysis).
+    const visionBody = buildConservativeScanBody(body);
+    if (symbol) visionBody.symbol = symbol;
+    if (timeframe) visionBody.timeframe = timeframe;
+    const vision = await tryVisionUpstream('/api/scan', {
       method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
+      body: visionBody,
       signal: ctrl.signal,
     });
-    const raw = await upstream.text();
-    let data = {};
-    try {
-      data = JSON.parse(raw);
-    } catch {
-      return json(res, 502, {
-        ok: false,
+    if (vision.ok && vision.data) {
+      const gated = applyConservativeGate({
+        ...vision.data,
+        symbol: vision.data.symbol || symbol,
+        timeframe: vision.data.timeframe || timeframe,
+      });
+      return json(res, 200, gated);
+    }
+
+    // Local live-candle fallback — works with broker bridge (no vision host).
+    if (!id) {
+      return json(res, 200, {
+        ok: true,
+        skip: true,
+        trade: false,
         accuracy: 0,
-        error: 'Scanner unavailable. Please try again later.',
-      });
-    }
-    if (!upstream.ok) {
-      return json(res, upstream.status, {
-        ok: false,
-        accuracy: Number(data.accuracy) || 0,
+        symbol: symbol || undefined,
+        timeframe: timeframe || undefined,
+        reason: SKIP_REASON.MT5_REQUIRED,
         error:
-          String(data.error || '').trim() ||
-          `Scanner unavailable (${upstream.status}).`,
+          'Connect MetaTrader first. Chart Scanner needs live prices — will not invent levels.',
+        source: 'mt5-live-candles',
       });
     }
-    const gated = applyConservativeGate(data);
-    return json(res, 200, gated);
+    if (!symbol) {
+      return json(res, 200, {
+        ok: true,
+        skip: true,
+        trade: false,
+        accuracy: 0,
+        reason: SKIP_REASON.API_UNCLEAR,
+        error:
+          'Could not read symbol from the chart. Retake a clearer MT5 screenshot with the symbol visible.',
+        source: 'mt5-live-candles',
+      });
+    }
+
+    const local = await scanSymbolOnTimeframes({
+      id,
+      symbol,
+      preferredTimeframe: timeframe,
+      signal: ctrl.signal,
+    });
+    return json(res, 200, {
+      ...local,
+      symbol: local.symbol || symbol,
+      timeframe: local.timeframe || timeframe || undefined,
+      source: local.source || 'mt5-live-candles',
+    });
   } catch (err) {
     const aborted = err && err.name === 'AbortError';
     return json(res, 504, {

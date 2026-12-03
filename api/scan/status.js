@@ -1,8 +1,10 @@
 const { applyCors, json } = require('../_lib/cors');
-const { VISION_ROOT, AUTO_TRADE_MIN_ACCURACY } = require('../_lib/scanGate');
+const { AUTO_TRADE_MIN_ACCURACY, visionRoots } = require('../_lib/scanGate');
+const { scanStatusLocal, tryVisionUpstream } = require('../_lib/liveScan');
 
 /**
- * GET /api/scan/status — proxy vision status + advertise conservative gate.
+ * GET /api/scan/status — advertise local live-candle engine + optional vision.
+ * Never report healthy vision when upstream is the dead lumoedge.com 404 host.
  */
 module.exports = async function handler(req, res) {
   applyCors(res);
@@ -17,26 +19,36 @@ module.exports = async function handler(req, res) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
-    const upstream = await fetch(`${VISION_ROOT}/api/scan/status`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal: ctrl.signal,
-    });
-    let data = {};
-    try {
-      data = await upstream.json();
-    } catch {
-      data = {};
+    const local = await scanStatusLocal();
+    const roots = visionRoots();
+    let vision = null;
+    if (roots.length) {
+      const upstream = await tryVisionUpstream('/api/scan/status', {
+        method: 'GET',
+        signal: ctrl.signal,
+      });
+      if (upstream.ok) {
+        vision = {
+          configured: true,
+          root: upstream.root,
+          ...(upstream.data || {}),
+        };
+      } else if (!upstream.skipped) {
+        vision = {
+          configured: false,
+          error: upstream.error || 'Vision upstream unreachable',
+        };
+      }
     }
-    return json(res, upstream.ok ? 200 : upstream.status, {
-      ...data,
-      configured: data.configured !== false,
+
+    return json(res, 200, {
+      ...local,
+      configured: true,
       preferSkip: true,
       minAccuracy: AUTO_TRADE_MIN_ACCURACY,
-      source: data.source || 'lumoedge-proxy',
+      vision,
       hint:
-        data.hint ||
+        local.hint ||
         `Conservative gate ≥${AUTO_TRADE_MIN_ACCURACY}% — prefer SKIP over bad trades`,
     });
   } catch {
@@ -44,8 +56,8 @@ module.exports = async function handler(req, res) {
       configured: true,
       preferSkip: true,
       minAccuracy: AUTO_TRADE_MIN_ACCURACY,
-      source: 'lumoedge-proxy-offline',
-      hint: `Vision upstream unreachable; client still prefers SKIP (gate ≥${AUTO_TRADE_MIN_ACCURACY}%)`,
+      source: 'mt5-live-candles-offline',
+      hint: `Scan engine warming up; client still prefers SKIP (gate ≥${AUTO_TRADE_MIN_ACCURACY}%)`,
     });
   } finally {
     clearTimeout(timer);

@@ -1,15 +1,15 @@
 const { applyCors, json, readJsonBody } = require('../_lib/cors');
+const { SKIP_REASON } = require('../_lib/scanGate');
 const {
-  VISION_ROOT,
-  SKIP_REASON,
-  applyConservativeGate,
-  autoScanSymbolCandidates,
-} = require('../_lib/scanGate');
+  scanSymbolOnTimeframes,
+  tryVisionUpstream,
+} = require('../_lib/liveScan');
 
 /**
- * POST /api/scan/auto — live MT5 auto scan proxy.
- * Locked body: { symbol, id }. Applies conservative client-equivalent gate.
- * Retries known index aliases (GER30 ↔ GER40/DE40) and bare root without .cent.
+ * POST /api/scan/auto — live MT5 auto scan.
+ * Primary: BROKER_API_URL PriceHistoryEx + conservative candle engine.
+ * Optional: VISION_API_URL / LUMOEDGE_VISION_URL upstream (skipped when unset).
+ * Locked body: { symbol, id }. Retries GER30↔GER40/DE40 aliases.
  */
 module.exports = async function handler(req, res) {
   applyCors(res);
@@ -47,93 +47,52 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  const candidates = autoScanSymbolCandidates(symbol);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60_000);
 
   try {
-    let lastUnavailable = null;
-    let lastHttpFail = null;
-
-    for (const candidate of candidates) {
-      if (ctrl.signal.aborted) break;
-      try {
-        const upstream = await fetch(`${VISION_ROOT}/api/scan/auto`, {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ symbol: candidate, id }),
-          signal: ctrl.signal,
-        });
-        const raw = await upstream.text();
-        let data = {};
-        try {
-          data = JSON.parse(raw);
-        } catch {
-          lastUnavailable = {
-            ok: false,
-            error: 'Auto Scan unavailable. Try again later.',
-          };
-          continue;
-        }
-        if (!upstream.ok) {
-          lastHttpFail = {
-            ok: false,
-            error: String(
-              data.error || data.message || `Auto Scan ${upstream.status}`,
-            ),
-            raw: data,
-            status: upstream.status,
-          };
-          // Symbol miss / not found → try next alias. Hard auth/server errors stop.
-          if (
-            upstream.status === 404 ||
-            upstream.status === 400 ||
-            upstream.status === 422 ||
-            /unknown|invalid|not\s*found|unsupported|unavailable/i.test(
-              String(data.error || data.message || ''),
-            )
-          ) {
-            continue;
-          }
-          return json(res, upstream.status, {
-            ok: false,
-            error: lastHttpFail.error,
-            raw: data,
-          });
-        }
-        const gated = applyConservativeGate({
-          ...data,
-          // Keep the broker OrderSend spelling the client requested.
-          symbol: symbol,
-        });
-        return json(res, 200, gated);
-      } catch (err) {
-        if (err && err.name === 'AbortError') throw err;
-        lastUnavailable = {
-          ok: false,
-          error: 'Auto Scan unreachable. Try again later.',
-        };
-      }
+    // Local live-candle engine first (working broker bridge).
+    const local = await scanSymbolOnTimeframes({
+      id,
+      symbol,
+      preferredTimeframe: body.timeframe || body.tf,
+      signal: ctrl.signal,
+    });
+    if (local && local.ok !== false && (local.trade || local.skip)) {
+      return json(res, 200, local);
+    }
+    if (local && local.ok === false && local.reason === SKIP_REASON.MT5_REQUIRED) {
+      return json(res, 401, local);
     }
 
-    if (lastHttpFail) {
-      return json(res, lastHttpFail.status || 502, {
+    // Optional external vision — only when env points at a live host.
+    const vision = await tryVisionUpstream('/api/scan/auto', {
+      method: 'POST',
+      body: { symbol, id },
+      signal: ctrl.signal,
+    });
+    if (vision.ok && vision.data) {
+      const { applyConservativeGate } = require('../_lib/scanGate');
+      return json(
+        res,
+        200,
+        applyConservativeGate({ ...vision.data, symbol }),
+      );
+    }
+
+    if (local && local.error) {
+      return json(res, 502, {
         ok: false,
-        error: lastHttpFail.error,
-        raw: lastHttpFail.raw,
+        error: local.error,
+        skip: true,
+        trade: false,
       });
     }
-    return json(
-      res,
-      502,
-      lastUnavailable || {
-        ok: false,
-        error: 'Auto Scan unavailable. Try again later.',
-      },
-    );
+
+    return json(res, 502, {
+      ok: false,
+      error: 'Auto Scan unavailable. Try again later.',
+    });
   } catch (err) {
     const aborted = err && err.name === 'AbortError';
     return json(res, 504, {

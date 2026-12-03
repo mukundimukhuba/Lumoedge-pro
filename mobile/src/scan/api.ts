@@ -1,7 +1,7 @@
 /**
  * Chart Scanner client → /api/scan (same-origin / brokers-dev / Android
- * production Vercel) with fallback to https://lumoedge.com/api/scan.
- * Body: { image: data URL, strategy hints, optional MT5 id }.
+ * production Vercel). Optional EXPO_PUBLIC_VISION_HOST fallback when set.
+ * Body: { image, symbol?, timeframe?, strategy hints, optional MT5 id }.
  * Never embeds API keys in the client. Prefer SKIP over guessing.
  */
 
@@ -60,8 +60,11 @@ export type ScanApiResponse = {
 };
 
 export type ChartScanOptions = {
-  /** MT5 connect token — when present, server may fuse live quotes. */
+  /** MT5 connect token — when present, server fuses live candles. */
   mt5Id?: string | null;
+  /** OCR / user symbol — required for live-candle scan without vision. */
+  symbol?: string | null;
+  timeframe?: string | null;
   signal?: AbortSignal;
 };
 
@@ -71,6 +74,7 @@ const SCAN_TIMEOUT_MS = 55_000;
 export function buildChartScanPayload(
   image: string,
   mt5Id?: string | null,
+  extra?: { symbol?: string | null; timeframe?: string | null },
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     image,
@@ -87,6 +91,14 @@ export function buildChartScanPayload(
   if (id) {
     payload.id = id;
     payload.liveMt5 = true;
+  }
+  const symbol = String(extra?.symbol || '')
+    .trim()
+    .replace(/\s+/g, '');
+  if (symbol) payload.symbol = symbol;
+  const timeframe = String(extra?.timeframe || '').trim();
+  if (timeframe && !/—|-|null|unknown/i.test(timeframe)) {
+    payload.timeframe = timeframe;
   }
   return payload;
 }
@@ -156,8 +168,15 @@ export async function postChartScan(
   const timer = setTimeout(() => controller.abort(), SCAN_TIMEOUT_MS);
 
   try {
+    // Heal MIME on the data-URL, keep #edgesocr=SYMBOL|TF for server parse.
+    const fragIdx = String(imageDataUrl || '').indexOf('#');
+    const fragment = fragIdx >= 0 ? String(imageDataUrl).slice(fragIdx) : '';
+    const imageForPost = `${image}${fragment}`;
     const payload = JSON.stringify(
-      buildChartScanPayload(image, opts.mt5Id),
+      buildChartScanPayload(imageForPost, opts.mt5Id, {
+        symbol: opts.symbol,
+        timeframe: opts.timeframe,
+      }),
     );
     const roots = [getScanApiRoot(), LUMOEDGE_VISION_HOST].filter(
       (r, i, a) => r && a.indexOf(r) === i,

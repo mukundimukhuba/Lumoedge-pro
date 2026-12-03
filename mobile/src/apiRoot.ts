@@ -9,8 +9,17 @@ import Constants from 'expo-constants';
 /** Live Vercel deployment (website + `/api/*`). */
 export const PRODUCTION_API_ROOT = 'https://lumoedgepro.vercel.app';
 
-/** Legacy vision host kept as scan fallback when Vercel scan is unreachable. */
-export const LUMOEDGE_VISION_HOST = 'https://lumoedge.com';
+/**
+ * Optional external vision host. Empty by default — lumoedge.com /api/scan* is 404.
+ * Set EXPO_PUBLIC_VISION_HOST only when a real vision upstream is available.
+ * Chart/Auto Scan use same-origin Vercel `/api/scan*` (live MT5 candles).
+ */
+export const LUMOEDGE_VISION_HOST = String(
+  (typeof process !== 'undefined' &&
+    (process.env.EXPO_PUBLIC_VISION_HOST ||
+      process.env.EXPO_PUBLIC_LUMOEDGE_VISION_HOST)) ||
+    '',
+).trim().replace(/\/+$/, '');
 
 type Extra = { apiRoot?: string };
 
