@@ -1,9 +1,10 @@
 /**
- * Auto Scan client → POST https://lumoedge.com/api/scan/auto
+ * Auto Scan client → POST /api/scan/auto (same-origin Vercel / brokers-dev).
  *
  * Exact body (locked to curl contract):
  *   { "symbol": "XAUUSD", "id": "MT5_TOKEN_FROM_CONNECT" }
  *
+ * Server uses live MT5 candles on the broker bridge (not dead lumoedge.com vision).
  * Client applies conservative quality gates after the response — prefer SKIP.
  */
 

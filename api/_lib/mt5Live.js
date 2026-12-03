@@ -10,11 +10,16 @@
  * Env precedence (read at call time — not module load):
  *   1. BROKER_API_URL (canonical Vercel secret)
  *   2. LUMOEDGE_MT5_URL (legacy alias only — must NOT override a newer BROKER_API_URL)
- *   3. https://lumoedge.com
+ *   3. http://142.93.68.250 (live mt5rest droplet — NOT lumoedge.com; that host 404s /api/mt5*)
  *
  * Prior bug: LUMOEDGE_MT5_URL was preferred and captured at cold-start, so a stale
  * LUMOEDGE value (e.g. hung 134.209.68.188) kept winning after BROKER_API_URL was updated.
+ * Second bug: defaulting to https://lumoedge.com left scan/OrderSend dead after the
+ * marketing site replaced the MT5 bridge.
  */
+
+/** Live mt5rest droplet used when no BROKER_API_URL / LUMOEDGE_MT5_URL is set. */
+const DEFAULT_MT5_ROOT = 'http://142.93.68.250';
 
 function normalizeMt5Base(raw) {
   return String(raw || '')
@@ -26,7 +31,7 @@ function mt5Root() {
   return (
     normalizeMt5Base(process.env.BROKER_API_URL) ||
     normalizeMt5Base(process.env.LUMOEDGE_MT5_URL) ||
-    'https://lumoedge.com'
+    DEFAULT_MT5_ROOT
   );
 }
 
@@ -63,10 +68,9 @@ function isMt5Rest() {
   } catch {
     /* fall through */
   }
-  // Any non-lumoedge BROKER_API_URL (e.g. DigitalOcean droplet) → mt5rest.
-  return Boolean(
-    (process.env.BROKER_API_URL || process.env.LUMOEDGE_MT5_URL || '').trim(),
-  );
+  // Droplet / non-lumoedge hosts (incl. DEFAULT_MT5_ROOT) speak mt5rest paths
+  // without the /api/mt5 prefix. Env may be empty when the hardcoded default is used.
+  return true;
 }
 
 async function readJson(res) {
@@ -92,12 +96,25 @@ function extractToken(data) {
   return '';
 }
 
+function sanitizeBridgeErrorText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  if (/^\s*</.test(text) || /<!DOCTYPE/i.test(text) || /<html/i.test(text)) {
+    return '';
+  }
+  return text.length > 280 ? `${text.slice(0, 280)}…` : text;
+}
+
 function extractError(data, status) {
   if (data && typeof data === 'object') {
-    return String(data.error || data.message || data.Message || '').trim();
+    return sanitizeBridgeErrorText(
+      data.error || data.message || data.Message || '',
+    );
   }
-  if (typeof data === 'string' && data.trim()) return data.trim();
-  return `Connect failed (${status})`;
+  if (typeof data === 'string' && data.trim()) {
+    return sanitizeBridgeErrorText(data);
+  }
+  return status ? `Bridge error (${status})` : 'Bridge error';
 }
 
 /**
@@ -535,11 +552,11 @@ async function connectLiveMt5({ user, password, server }) {
   }
 }
 
-async function mt5Get(pathWithQuery) {
+async function mt5Get(pathWithQuery, { timeoutMs = 15000 } = {}) {
   const prefix = isMt5Rest() ? '' : '/api/mt5';
   const url = `${mt5Root()}${prefix}${pathWithQuery}`;
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 15000);
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -547,7 +564,19 @@ async function mt5Get(pathWithQuery) {
       signal: ctrl.signal,
     });
     const data = await readJson(res);
-    return { ok: res.ok, status: res.status, data };
+    // mt5rest uses HTTP 201 for ExceptionResult payloads (e.g. INVALID_TOKEN).
+    const looksException =
+      data &&
+      typeof data === 'object' &&
+      !Array.isArray(data) &&
+      typeof data.code === 'string' &&
+      data.message != null;
+    const ok = res.ok && !looksException;
+    return {
+      ok,
+      status: looksException && res.status >= 200 && res.status < 300 ? 401 : res.status,
+      data,
+    };
   } catch (err) {
     return {
       ok: false,
@@ -562,6 +591,91 @@ async function mt5Get(pathWithQuery) {
   } finally {
     clearTimeout(t);
   }
+}
+
+/**
+ * Live OHLC bars via mt5rest GET /PriceHistoryEx (numBars backwards from `from`).
+ * timeFrame minutes: 1=M1, 5=M5, 15=M15, 60=H1, …
+ */
+async function fetchPriceHistoryEx({
+  id,
+  symbol,
+  timeFrameMinutes = 15,
+  numBars = 30,
+  from = new Date(),
+  timeoutMs = 35000,
+} = {}) {
+  const token = String(id || '').trim();
+  const sym = preserveBrokerSymbol(symbol);
+  const tf = Math.max(1, Math.round(Number(timeFrameMinutes) || 15));
+  const bars = Math.max(5, Math.min(200, Math.round(Number(numBars) || 30)));
+  if (!token) {
+    return { ok: false, status: 400, error: 'MT5 id required', candles: [] };
+  }
+  if (!sym) {
+    return { ok: false, status: 400, error: 'Symbol required', candles: [] };
+  }
+
+  const fromIso =
+    from instanceof Date
+      ? from.toISOString().replace(/\.\d{3}Z$/, '')
+      : String(from || '').trim();
+  const qs = new URLSearchParams({
+    id: token,
+    symbol: sym,
+    from: fromIso || new Date().toISOString().replace(/\.\d{3}Z$/, ''),
+    numBars: String(bars),
+    timeFrame: String(tf),
+    timeoutSeconds: String(Math.max(10, Math.ceil(timeoutMs / 1000))),
+  });
+
+  const res = await mt5Get(`/PriceHistoryEx?${qs.toString()}`, { timeoutMs });
+  if (!res.ok) {
+    const err =
+      extractError(res.data, res.status) ||
+      (typeof res.data === 'string' ? res.data : null) ||
+      `PriceHistoryEx failed (${res.status || 'bridge'})`;
+    return { ok: false, status: res.status || 502, error: err, candles: [] };
+  }
+
+  const rawBars = Array.isArray(res.data)
+    ? res.data
+    : Array.isArray(res.data?.bars)
+      ? res.data.bars
+      : [];
+  const candles = rawBars
+    .map((b) => {
+      if (!b || typeof b !== 'object') return null;
+      const open = num(pick(b, ['openPrice', 'OpenPrice', 'open', 'Open']));
+      const high = num(pick(b, ['highPrice', 'HighPrice', 'high', 'High']));
+      const low = num(pick(b, ['lowPrice', 'LowPrice', 'low', 'Low']));
+      const close = num(pick(b, ['closePrice', 'ClosePrice', 'close', 'Close']));
+      if (
+        open == null ||
+        high == null ||
+        low == null ||
+        close == null ||
+        open <= 0 ||
+        high <= 0 ||
+        low <= 0 ||
+        close <= 0
+      ) {
+        return null;
+      }
+      return { open, high, low, close };
+    })
+    .filter(Boolean);
+
+  if (candles.length < 5) {
+    return {
+      ok: false,
+      status: 502,
+      error: 'Not enough live candles from broker',
+      candles,
+    };
+  }
+
+  return { ok: true, status: 200, candles, symbol: sym, timeFrame: tf };
 }
 
 function num(v, fallback = null) {
@@ -1236,6 +1350,7 @@ module.exports = {
   connectLiveMt5,
   fetchLiveAccount,
   fetchLiveSymbols,
+  fetchPriceHistoryEx,
   sendLiveOrder,
   probeBridgeHealth,
   searchMt5Directory,
@@ -1252,4 +1367,5 @@ module.exports = {
   inferSymbolDescription,
   normalizeSymbolNameList,
   mapSymbolParamsRow,
+  DEFAULT_MT5_ROOT,
 };

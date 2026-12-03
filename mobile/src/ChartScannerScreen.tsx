@@ -1469,6 +1469,8 @@ export function ChartScannerScreen() {
       const apiRes = await postChartScan(uriSnap, {
         signal: ac.signal,
         mt5Id: token,
+        symbol: ocrSym,
+        timeframe: ocrTf && ocrTf !== '—' ? ocrTf : null,
       });
       const wait = Math.max(0, 4800 - (Date.now() - started));
       if (wait) await new Promise((r) => setTimeout(r, wait));
