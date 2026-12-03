@@ -311,6 +311,16 @@ export type DeleteLicenseResult = {
   configured?: boolean;
 };
 
+export type ClearDeviceBindResult = {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  cleared?: boolean;
+  keyId?: string;
+  assigneeEmail?: string | null;
+  configured?: boolean;
+};
+
 /** Bind license key to this device (one email / one device). */
 export async function activateLicenseRemote(input: {
   key: string;
@@ -419,6 +429,45 @@ export async function validateLicenseRemote(input: {
       error: toSafeUserMessage(err, 'generic'),
       code: 'network',
     };
+  }
+}
+
+/** Super-admin reclaim: clear device bind so client can activate on a new phone. */
+export async function clearLicenseDeviceRemote(input: {
+  keyId: string;
+  actorEmail: string;
+}): Promise<ClearDeviceBindResult> {
+  try {
+    const res = await fetch(`${apiBase()}/api/licenses/clear-device`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        keyId: input.keyId,
+        actorEmail: String(input.actorEmail || '')
+          .trim()
+          .toLowerCase(),
+      }),
+    });
+    const data = (await res.json()) as Record<string, unknown>;
+    if (!res.ok || data.ok === false) {
+      return {
+        ok: false,
+        error: safeMessageFromApiBody(data, 'portal'),
+        code: data.code ? String(data.code) : undefined,
+        configured: data.configured !== false,
+      };
+    }
+    return {
+      ok: true,
+      cleared: true,
+      keyId: data.keyId ? String(data.keyId) : input.keyId,
+      assigneeEmail: data.assigneeEmail
+        ? String(data.assigneeEmail)
+        : null,
+      configured: true,
+    };
+  } catch (err) {
+    return { ok: false, error: toSafeUserMessage(err, 'portal') };
   }
 }
 

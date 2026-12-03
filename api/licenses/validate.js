@@ -6,7 +6,7 @@ const { validateKeyOnDevice } = require('../_lib/licenseExclusivity');
 /**
  * POST /api/licenses/validate
  * Body: { key, email, deviceId }
- * Client polls while EA is active — revoked/deleted keys or other-device binds
+ * Client polls while EA is active — revoked/deleted keys or other-device locks
  * immediately revoke local access.
  */
 module.exports = async function handler(req, res) {

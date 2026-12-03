@@ -6,7 +6,8 @@ const { activateKeyOnDevice } = require('../_lib/licenseExclusivity');
 /**
  * POST /api/licenses/activate
  * Body: { key, email, deviceId }
- * Binds one email + key to one device. Rejects other devices with a clear message.
+ * Binds one email + key to one device (lock-only). Rejects other devices with
+ * "Email/License already linked to another device". No automatic takeover.
  */
 module.exports = async function handler(req, res) {
   applyCors(res);

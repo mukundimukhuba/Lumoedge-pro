@@ -37,6 +37,7 @@ import {
 import { persistPictureRemote } from './supabase/eaPictureUpload';
 import {
   activateLicenseRemote,
+  clearLicenseDeviceRemote,
   deleteLicenseRemote,
   fetchEaRemote,
   LICENSE_OTHER_DEVICE_CODE,
@@ -174,6 +175,8 @@ export type LicenseKey = {
   /** unused | active | revoked */
   status?: string | null;
   activatedAt?: string | null;
+  /** Bound client device after activation (one phone exclusivity). */
+  deviceId?: string | null;
 };
 
 /** Activated robot session on the EA control UI (requires a real license key). */
@@ -273,11 +276,16 @@ type AppStateValue = {
   /** True after we resolved whether this client has a real subscription. */
   subscriptionReady: boolean;
   /**
-   * Shown on LicenseActivate when exclusivity moved the EA off this device.
-   * Cleared on successful activate / session wipe.
+   * Shown on LicenseActivate when this email/license is locked to another phone.
+   * Cleared on successful activate / session wipe. No client-side takeover.
    */
   licenseDeviceNotice: string | null;
   clearLicenseDeviceNotice: () => void;
+  /** Super-admin reclaim: clear device_id so client can activate elsewhere. */
+  clearLicenseDeviceBind: (keyId: string) => Promise<
+    | { ok: true }
+    | { ok: false; error: string }
+  >;
   clientSubscription: SubscriptionRow | null;
   /** Genuine pending/declined/expired payment wait (not mentor portal pending). */
   isClientPaymentPending: boolean;
@@ -745,6 +753,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
     // Already approved/active → reuse that subscription. Do not create a new
     // pending row that would kick the client back to "Approval pending".
+    // If a live license is already bound to another phone, reject with a
+    // clear message instead of silently granting Access on this device.
     const existing = await listSubscriptions({
       role: 'client',
       actorEmail: clientEmail,
@@ -755,6 +765,28 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         existing.subscriptions.filter((s) => isGenuineClientSubscription(s)),
       );
       if (preferred && isSubscriptionUsable(preferred.status)) {
+        const deviceId = await getOrCreateDeviceId();
+        const keyed = await listScopedLicenseKeys({
+          role: 'client',
+          actorEmail: clientEmail,
+          clientEmail,
+        });
+        if (keyed.ok) {
+          const linkedElsewhere = keyed.keys.some((k) => {
+            const st = String(k.licenseStatus || k.license_status || k.status || '')
+              .toLowerCase()
+              .trim();
+            if (st === 'revoked') return false;
+            const bound = String(k.deviceId || k.device_id || '').trim();
+            return Boolean(bound) && bound !== deviceId;
+          });
+          if (linkedElsewhere) {
+            return {
+              ok: false,
+              error: 'Email already linked to another device',
+            };
+          }
+        }
         const now = new Date().toISOString();
         const access: EaAccess = {
           email: clientEmail,
@@ -952,6 +984,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         activatedAt: (raw.activatedAt || raw.activated_at || null) as
           | string
           | null,
+        deviceId: (raw.deviceId || raw.device_id || null) as string | null,
       }));
       // Mentor view: reload scoped EAs + replace keys (never keep foreign EAs).
       // Client view: only merge keys for this email — never other mentors' keys.
@@ -1303,6 +1336,35 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
   };
 
+  const clearLicenseDeviceBind: AppStateValue['clearLicenseDeviceBind'] =
+    async (keyId) => {
+      const actor = normalizeMentorEmail(mentor?.email);
+      if (!actor || !isSuperAdminEmail(actor)) {
+        return {
+          ok: false,
+          error: 'Only the super admin can clear a device bind',
+        };
+      }
+      const id = String(keyId || '').trim();
+      if (!id) return { ok: false, error: 'Missing license key id.' };
+      const remote = await clearLicenseDeviceRemote({
+        keyId: id,
+        actorEmail: actor,
+      });
+      if (!remote.ok) {
+        return {
+          ok: false,
+          error: remote.error || 'Could not clear device bind',
+        };
+      }
+      const nextKeys = keysRef.current.map((k) =>
+        k.id === id ? { ...k, deviceId: null } : k,
+      );
+      applyCatalog(easRef.current, nextKeys);
+      await saveLicenseCatalog(easRef.current, nextKeys, { skipRemote: true });
+      return { ok: true };
+    };
+
   const deleteLicenseKey: AppStateValue['deleteLicenseKey'] = async (
     keyId,
   ) => {
@@ -1487,7 +1549,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           error:
             bound.error ||
             (bound.code === 'active_other_device'
-              ? 'This email is active on another device'
+              ? 'Email already linked to another device'
               : 'Could not activate license on this device'),
         };
       }
@@ -1590,8 +1652,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   // When mentor deletes/revokes a key, kick the client off the EA immediately
   // and force subscription again. Soft/API failures must never wipe AccessGate.
-  // Other-device exclusivity only drops the EA — keep Access so the user can
-  // take over this device without re-registering at the Edges gate.
+  // Other-device exclusivity only drops the EA — keep Access and show a clear
+  // linked-elsewhere notice (no automatic takeover / "Use this device").
   useEffect(() => {
     if (!activeEa?.licenseKey) return;
     const email = eaAccess?.email?.trim().toLowerCase() || '';
@@ -1613,7 +1675,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         const code = res.code ? String(res.code) : '';
         if (code === LICENSE_OTHER_DEVICE_CODE) {
           setLicenseDeviceNotice(
-            'This email is active on another device. Activate your key here to use this device.',
+            'Email already linked to another device. Use the original phone, or ask Super Admin to clear the device bind.',
           );
           return;
         }
@@ -1664,6 +1726,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       licenseKeys,
       generateLicenseKey,
       deleteLicenseKey,
+      clearLicenseDeviceBind,
       eaAccess,
       accessReady,
       subscriptionReady,
