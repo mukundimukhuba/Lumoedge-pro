@@ -103,14 +103,22 @@ export function toSafeUserMessage(
     'Passwords do not match.',
     'Email is already registered.',
     'This email has a mentor',
+    'Email already linked to another device',
+    'License key already linked to another device',
     'This email is active on another device',
   ];
   if (allowExact.includes(raw)) return raw;
   if (/this email has a mentor/i.test(raw)) {
     return 'This email has a mentor';
   }
-  if (/active on another device/i.test(raw)) {
-    return 'This email is active on another device';
+  if (/license key already linked to another device/i.test(raw)) {
+    return 'License key already linked to another device';
+  }
+  if (
+    /email already linked to another device/i.test(raw) ||
+    /active on another device/i.test(raw)
+  ) {
+    return 'Email already linked to another device';
   }
 
   if (/invalid email or password/i.test(raw)) return SAFE_AUTH_INVALID;

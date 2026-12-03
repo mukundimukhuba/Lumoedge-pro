@@ -7,7 +7,10 @@ const {
 } = require('./supabaseAdmin');
 
 const MSG_EMAIL_HAS_MENTOR = 'This email has a mentor';
-const MSG_ACTIVE_OTHER_DEVICE = 'This email is active on another device';
+/** Primary user-facing exclusivity copy (register / activate / validate). */
+const MSG_ACTIVE_OTHER_DEVICE = 'Email already linked to another device';
+const MSG_LICENSE_OTHER_DEVICE =
+  'License key already linked to another device';
 
 function isLiveKey(row) {
   if (!row) return false;
@@ -189,26 +192,29 @@ async function activateKeyOnDevice({ rawKey, clientEmail, deviceId }) {
     };
   }
 
-  // Presenting the correct key + assignee email is proof of ownership: rebind
-  // this device instead of permanently locking the client out after storage
-  // clear / browser switch. Validate/poll still enforces the bound device.
+  // Lock-only: one email + license stays on a single device_id. No automatic
+  // "Use this device" takeover — admin must clear the bind explicitly.
+  const boundOnKey = String(row.device_id || row.deviceId || '').trim();
+  if (boundOnKey && boundOnKey !== device) {
+    return {
+      ok: false,
+      status: 409,
+      error: MSG_LICENSE_OTHER_DEVICE,
+      code: 'active_other_device',
+    };
+  }
+
   const live = await findLiveKeysForEmail(email);
   for (const other of live) {
     if (String(other.id) === String(row.id)) continue;
     const otherDevice = String(other.device_id || other.deviceId || '').trim();
     if (otherDevice && otherDevice !== device) {
-      // Clear stale bind on sibling live keys for this email so exclusivity
-      // stays one-device after this activation rebinds.
-      try {
-        if (other.id) {
-          await sbFetch(
-            `/rest/v1/license_keys?id=eq.${encodeURIComponent(String(other.id))}`,
-            { method: 'PATCH', body: { device_id: null } },
-          );
-        }
-      } catch {
-        /* best-effort */
-      }
+      return {
+        ok: false,
+        status: 409,
+        error: MSG_ACTIVE_OTHER_DEVICE,
+        code: 'active_other_device',
+      };
     }
   }
 
@@ -358,6 +364,22 @@ async function validateKeyOnDevice({ rawKey, clientEmail, deviceId }) {
       access: false,
     };
   }
+  // Also reject when another live key for this email is bound elsewhere
+  // (register / second-install path before this key was bound).
+  const live = await findLiveKeysForEmail(email);
+  for (const other of live) {
+    if (String(other.id) === String(row.id)) continue;
+    const otherDevice = String(other.device_id || other.deviceId || '').trim();
+    if (otherDevice && otherDevice !== device) {
+      return {
+        ok: false,
+        status: 409,
+        error: MSG_ACTIVE_OTHER_DEVICE,
+        code: 'active_other_device',
+        access: false,
+      };
+    }
+  }
   // Unbound but live: still allow (activation will bind). Treat as valid for poll
   // only when bound matches or unbound on first check after local activate race.
   return {
@@ -366,6 +388,134 @@ async function validateKeyOnDevice({ rawKey, clientEmail, deviceId }) {
     access: true,
     deviceId: bound || device,
     keyId: String(row.id || ''),
+  };
+}
+
+/**
+ * Whether this email may register / resume Access on the given device.
+ * Rejects when any live license for the email is bound to a different device.
+ */
+async function assertEmailDeviceAllowed(clientEmail, deviceId) {
+  const email = normalizeEmail(clientEmail);
+  const device = String(deviceId || '').trim();
+  if (!email || !email.includes('@')) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Client email is required',
+      code: 'email_required',
+    };
+  }
+  if (!device || device.length < 8) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Device id is required',
+      code: 'device_required',
+    };
+  }
+  const live = await findLiveKeysForEmail(email);
+  for (const row of live) {
+    const bound = String(row.device_id || row.deviceId || '').trim();
+    if (bound && bound !== device) {
+      return {
+        ok: false,
+        status: 409,
+        error: MSG_ACTIVE_OTHER_DEVICE,
+        code: 'active_other_device',
+      };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Super-admin reclaim: clear device_id so the client can activate on a new phone.
+ * Does not revoke the key or expire the subscription.
+ */
+async function clearDeviceBindForAdmin({ keyId, actorEmail }) {
+  const actor = normalizeEmail(actorEmail);
+  const id = String(keyId || '').trim();
+  const { isSuperAdmin } = require('./mentorScope');
+  if (!actor || !isSuperAdmin(actor)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Only the super admin can clear a device bind',
+      code: 'forbidden',
+    };
+  }
+  if (!id) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'keyId is required',
+      code: 'key_required',
+    };
+  }
+
+  let row = null;
+  try {
+    const sel = await sbFetch(
+      `/rest/v1/license_keys?id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
+    );
+    if (sel.ok && Array.isArray(sel.json) && sel.json[0]) {
+      row = sel.json[0];
+    }
+  } catch {
+    /* ignore */
+  }
+  if (!row) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'License key not found',
+      code: 'not_found',
+    };
+  }
+
+  const patch = { device_id: null };
+  const upd = await sbFetch(
+    `/rest/v1/license_keys?id=eq.${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: patch,
+      prefer: 'return=representation',
+    },
+  );
+  if (!upd.ok && upd.status !== 404) {
+    const msg =
+      upd.json?.message || upd.json?.code || upd.text?.slice(0, 120) || 'update failed';
+    return {
+      ok: false,
+      status: 502,
+      error: String(msg).slice(0, 160),
+      code: 'update_failed',
+    };
+  }
+
+  const keyNorm = normalizeLicenseKey(row.key_normalized || row.key);
+  if (keyNorm.startsWith('EDGES-')) {
+    try {
+      const stored = await storageGetJson(`catalog/keys/${keyNorm}.json`);
+      if (stored) {
+        await storagePutJson(`catalog/keys/${keyNorm}.json`, {
+          ...stored,
+          device_id: null,
+          deviceId: null,
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return {
+    ok: true,
+    cleared: true,
+    keyId: id,
+    assigneeEmail:
+      normalizeEmail(row.assignee_email || row.assigneeEmail) || null,
   };
 }
 
@@ -524,11 +674,14 @@ async function deleteMentorLicenseKey({ keyId, actorEmail }) {
 module.exports = {
   MSG_EMAIL_HAS_MENTOR,
   MSG_ACTIVE_OTHER_DEVICE,
+  MSG_LICENSE_OTHER_DEVICE,
   isLiveKey,
   findLiveKeysForEmail,
   assertEmailCanReceiveNewKey,
+  assertEmailDeviceAllowed,
   loadKeyByNormalized,
   activateKeyOnDevice,
   validateKeyOnDevice,
+  clearDeviceBindForAdmin,
   deleteMentorLicenseKey,
 };

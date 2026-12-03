@@ -6,6 +6,7 @@ const assert = require('assert');
 const {
   MSG_EMAIL_HAS_MENTOR,
   MSG_ACTIVE_OTHER_DEVICE,
+  MSG_LICENSE_OTHER_DEVICE,
   isLiveKey,
 } = require('../api/_lib/licenseExclusivity');
 const { assertCanWriteOwnedRow, isSuperAdmin } =
@@ -14,7 +15,11 @@ const { assertCanWriteOwnedRow, isSuperAdmin } =
 assert.strictEqual(MSG_EMAIL_HAS_MENTOR, 'This email has a mentor');
 assert.strictEqual(
   MSG_ACTIVE_OTHER_DEVICE,
-  'This email is active on another device',
+  'Email already linked to another device',
+);
+assert.strictEqual(
+  MSG_LICENSE_OTHER_DEVICE,
+  'License key already linked to another device',
 );
 
 assert.strictEqual(isLiveKey({ status: 'active', license_status: 'active' }), true);

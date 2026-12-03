@@ -68,6 +68,7 @@ export function LicenseKeysPanel() {
     licenseKeys,
     generateLicenseKey,
     deleteLicenseKey,
+    clearLicenseDeviceBind,
     refreshScopedLicenseKeys,
     mentor,
   } = useAppState();
@@ -423,6 +424,46 @@ export function LicenseKeysPanel() {
     ]);
   };
 
+  /** Super-admin reclaim: unlock phone exclusivity without revoking the key. */
+  const onClearDevice = async (keyId: string, label: string) => {
+    const confirmMsg = `Clear device bind for ${label}? The client can then activate on a new phone. The license key stays valid.`;
+    const runClear = async () => {
+      setFlashError(false);
+      setFlash('Clearing device bind…');
+      const res = await clearLicenseDeviceBind(keyId);
+      if (!res.ok) {
+        setFlashError(true);
+        setFlash(toSafeUserMessage(res.error, 'portal'));
+        return;
+      }
+      setFlashError(false);
+      setFlash(
+        'Device bind cleared. Client can activate on a new phone with this key.',
+      );
+      await refreshScopedLicenseKeys({ role: 'mentor', email: mentorEmail });
+    };
+    if (Platform.OS === 'web') {
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.confirm === 'function' &&
+        !window.confirm(confirmMsg)
+      ) {
+        return;
+      }
+      await runClear();
+      return;
+    }
+    Alert.alert('Clear device bind', confirmMsg, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Clear device',
+        onPress: () => {
+          void runClear();
+        },
+      },
+    ]);
+  };
+
   return (
     <View style={styles.wrap}>
       <View style={styles.card}>
@@ -668,24 +709,48 @@ export function LicenseKeysPanel() {
                     {k.licenseStatus || k.status || 'unused'} ·{' '}
                     {new Date(k.createdAt).toLocaleString()}
                   </Text>
+                  {k.deviceId ? (
+                    <Text style={styles.hint}>
+                      Device bound · {String(k.deviceId).slice(0, 18)}…
+                    </Text>
+                  ) : null}
                   {k.subscriptionId ? (
                     <Text style={styles.hint}>Sub: {k.subscriptionId}</Text>
                   ) : null}
                   {String(k.licenseStatus || k.status || '').toLowerCase() !==
                   'revoked' ? (
-                    <Pressable
-                      onPress={() =>
-                        void onDeleteKey(
-                          k.id,
-                          k.assigneeEmail || k.assigneeName || k.key,
-                        )
-                      }
-                      style={styles.deleteBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Delete license key for ${k.assigneeEmail || k.eaName}`}
-                    >
-                      <Text style={styles.deleteText}>Delete key</Text>
-                    </Pressable>
+                    <View style={styles.keyActions}>
+                      {k.deviceId ? (
+                        <Pressable
+                          onPress={() =>
+                            void onClearDevice(
+                              k.id,
+                              k.assigneeEmail || k.assigneeName || k.key,
+                            )
+                          }
+                          style={styles.clearDeviceBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Clear device bind for ${k.assigneeEmail || k.eaName}`}
+                        >
+                          <Text style={styles.clearDeviceText}>
+                            Clear device
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        onPress={() =>
+                          void onDeleteKey(
+                            k.id,
+                            k.assigneeEmail || k.assigneeName || k.key,
+                          )
+                        }
+                        style={styles.deleteBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete license key for ${k.assigneeEmail || k.eaName}`}
+                      >
+                        <Text style={styles.deleteText}>Delete key</Text>
+                      </Pressable>
+                    </View>
                   ) : null}
                 </View>
               ))}
@@ -854,6 +919,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     letterSpacing: 0.5,
   },
+  keyActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+  },
+  clearDeviceBtn: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderColor: 'rgba(251,191,36,0.45)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: 'rgba(66,48,12,0.45)',
+  },
+  clearDeviceText: { color: '#FDE68A', fontWeight: '800', fontSize: 12 },
   deleteBtn: {
     alignSelf: 'flex-start',
     marginTop: 6,

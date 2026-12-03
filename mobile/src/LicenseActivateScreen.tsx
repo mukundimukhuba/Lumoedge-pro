@@ -191,11 +191,7 @@ export function LicenseActivateScreen() {
                 {busy ? (
                   <ActivityIndicator color="#041018" />
                 ) : (
-                  <Text style={styles.ctaText}>
-                    {licenseDeviceNotice
-                      ? 'Use this device'
-                      : 'Activate this key'}
-                  </Text>
+                  <Text style={styles.ctaText}>Activate this key</Text>
                 )}
               </Pressable>
             </View>
@@ -236,9 +232,7 @@ export function LicenseActivateScreen() {
               {busy ? (
                 <ActivityIndicator color="#041018" />
               ) : (
-                <Text style={styles.ctaText}>
-                  {licenseDeviceNotice ? 'Use this device' : 'Activate EA'}
-                </Text>
+                <Text style={styles.ctaText}>Activate EA</Text>
               )}
             </Pressable>
 
@@ -246,7 +240,7 @@ export function LicenseActivateScreen() {
               Only the key your mentor generated for{' '}
               {eaAccess?.email || 'your email'} will activate.
               {licenseDeviceNotice
-                ? ' Activating here moves the license off the other device.'
+                ? ' This email is locked to another phone — Super Admin must clear the device bind before you can activate here.'
                 : ''}
             </Text>
           </View>
