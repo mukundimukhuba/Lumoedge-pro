@@ -39,6 +39,8 @@ import {
   activateLicenseRemote,
   deleteLicenseRemote,
   fetchEaRemote,
+  LICENSE_OTHER_DEVICE_CODE,
+  LICENSE_SESSION_WIPE_CODES,
   putEaBrandingRemote,
   validateLicenseRemote,
 } from './licenses/remoteApi';
@@ -270,6 +272,12 @@ type AppStateValue = {
   accessReady: boolean;
   /** True after we resolved whether this client has a real subscription. */
   subscriptionReady: boolean;
+  /**
+   * Shown on LicenseActivate when exclusivity moved the EA off this device.
+   * Cleared on successful activate / session wipe.
+   */
+  licenseDeviceNotice: string | null;
+  clearLicenseDeviceNotice: () => void;
   clientSubscription: SubscriptionRow | null;
   /** Genuine pending/declined/expired payment wait (not mentor portal pending). */
   isClientPaymentPending: boolean;
@@ -375,6 +383,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [eas, setEas] = useState<ManagedEa[]>([]);
   const [licenseKeys, setLicenseKeys] = useState<LicenseKey[]>([]);
   const [eaAccess, setEaAccess] = useState<EaAccess | null>(null);
+  const [licenseDeviceNotice, setLicenseDeviceNotice] = useState<string | null>(
+    null,
+  );
+  const clearLicenseDeviceNotice = useCallback(() => {
+    setLicenseDeviceNotice(null);
+  }, []);
   const [clientSubscription, setClientSubscription] =
     useState<SubscriptionRow | null>(null);
   const [subscriptionReady, setSubscriptionReady] = useState(false);
@@ -581,6 +595,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         /* ignore */
       }
       setEaAccess(null);
+      setLicenseDeviceNotice(null);
       if (!opts?.keepSubscriptionRecord) {
         setClientSubscription(null);
       }
@@ -1556,6 +1571,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     void syncIssuedLicenseRemote(activatedKey, liveEa || nextEas.find((e) => e.id === session.eaId) || null);
 
     await persistActiveSession(session);
+    setLicenseDeviceNotice(null);
     setActiveEa(session);
     // Do not auto-select EA/license symbols into Quotes — user adds only.
     setStatus('running');
@@ -1574,6 +1590,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   // When mentor deletes/revokes a key, kick the client off the EA immediately
   // and force subscription again. Soft/API failures must never wipe AccessGate.
+  // Other-device exclusivity only drops the EA — keep Access so the user can
+  // take over this device without re-registering at the Edges gate.
   useEffect(() => {
     if (!activeEa?.licenseKey) return;
     const email = eaAccess?.email?.trim().toLowerCase() || '';
@@ -1592,7 +1610,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await AsyncStorage.removeItem(ACTIVE_EA_KEY);
         setActiveEa(null);
         setStatus('stopped');
-        await clearClientAccessSession({ keepSubscriptionRecord: false });
+        const code = res.code ? String(res.code) : '';
+        if (code === LICENSE_OTHER_DEVICE_CODE) {
+          setLicenseDeviceNotice(
+            'This email is active on another device. Activate your key here to use this device.',
+          );
+          return;
+        }
+        if (LICENSE_SESSION_WIPE_CODES.has(code) || !code) {
+          await clearClientAccessSession({ keepSubscriptionRecord: false });
+        }
       } catch {
         /* network — keep session */
       }
@@ -1640,6 +1667,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       eaAccess,
       accessReady,
       subscriptionReady,
+      licenseDeviceNotice,
+      clearLicenseDeviceNotice,
       clientSubscription,
       isClientPaymentPending,
       canAccessLicenseSection,
@@ -1670,6 +1699,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       eaAccess,
       accessReady,
       subscriptionReady,
+      licenseDeviceNotice,
+      clearLicenseDeviceNotice,
       clientSubscription,
       isClientPaymentPending,
       canAccessLicenseSection,

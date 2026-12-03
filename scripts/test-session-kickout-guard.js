@@ -13,6 +13,14 @@ const LICENSE_ACCESS_DENY_CODES = new Set([
   'not_found',
 ]);
 
+const LICENSE_SESSION_WIPE_CODES = new Set([
+  'revoked',
+  'email_mismatch',
+  'not_found',
+]);
+
+const LICENSE_OTHER_DEVICE_CODE = 'active_other_device';
+
 function clientKeepsAccess(payload) {
   const code = payload.code ? String(payload.code) : undefined;
   const serverAccess = payload.access;
@@ -24,6 +32,12 @@ function clientKeepsAccess(payload) {
     return !definitiveDeny;
   }
   return true;
+}
+
+/** After a definitive deny, should Access (register gate) be wiped? */
+function shouldWipeAccessSession(code) {
+  if (code === LICENSE_OTHER_DEVICE_CODE) return false;
+  return LICENSE_SESSION_WIPE_CODES.has(String(code || ''));
 }
 
 // Soft failures keep access
@@ -101,6 +115,13 @@ assert.strictEqual(
   }),
   false,
 );
+
+// Other-device drops EA but must NOT wipe AccessGate / subscription.
+assert.strictEqual(shouldWipeAccessSession('active_other_device'), false);
+assert.strictEqual(shouldWipeAccessSession('revoked'), true);
+assert.strictEqual(shouldWipeAccessSession('email_mismatch'), true);
+assert.strictEqual(shouldWipeAccessSession('not_found'), true);
+assert.strictEqual(shouldWipeAccessSession('config'), false);
 
 // Server helper: revoked vs transport miss
 const {

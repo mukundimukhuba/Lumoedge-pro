@@ -348,7 +348,10 @@ export async function activateLicenseRemote(input: {
   }
 }
 
-/** Codes that mean the client must lose EA / Access session. */
+/**
+ * Codes that mean the active EA poll must stop treating the session as valid.
+ * Soft/API failures (config, gone, 5xx, lookup blips) are NOT in this set.
+ */
 export const LICENSE_ACCESS_DENY_CODES = new Set([
   'revoked',
   'email_mismatch',
@@ -356,7 +359,19 @@ export const LICENSE_ACCESS_DENY_CODES = new Set([
   'not_found',
 ]);
 
-/** Poll while EA is active — only definitive revoke / other-device kicks access. */
+/**
+ * Codes that wipe Access (register gate). Other-device exclusivity is NOT here —
+ * that only drops the EA session so the client can re-activate / take over.
+ */
+export const LICENSE_SESSION_WIPE_CODES = new Set([
+  'revoked',
+  'email_mismatch',
+  'not_found',
+]);
+
+export const LICENSE_OTHER_DEVICE_CODE = 'active_other_device';
+
+/** Poll while EA is active — only definitive revoke / other-device kick EA. */
 export async function validateLicenseRemote(input: {
   key: string;
   email: string;
