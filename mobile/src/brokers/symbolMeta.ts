@@ -79,7 +79,9 @@ export const FALLBACK_SYMBOL_CARDS: BrokerSymbol[] = [
   { symbol: 'US30', category: 'INDICES', description: 'Dow Jones 30' },
   { symbol: 'SPX500', category: 'INDICES', description: 'S&P 500' },
   { symbol: 'UK100', category: 'INDICES', description: 'FTSE 100' },
+  { symbol: 'GER30', category: 'INDICES', description: 'DAX 30 (legacy)' },
   { symbol: 'GER40', category: 'INDICES', description: 'DAX 40' },
+  { symbol: 'DE40', category: 'INDICES', description: 'DAX 40' },
   { symbol: 'USOIL', category: 'ENERGIES', description: 'Crude Oil' },
 ];
 

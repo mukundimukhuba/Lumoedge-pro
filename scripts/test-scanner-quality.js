@@ -3,12 +3,13 @@
  * Run: node scripts/test-scanner-quality.js
  *
  * Asserts:
- *  - accuracy gate ≥ 85%
+ *  - accuracy gate ≥ 70%
  *  - missing / invalid prices → SKIP (never invent for trade)
  *  - bounce-against session → SKIP
  *  - flat / reverse → SKIP
  *  - demo → SKIP
  *  - scanGate proxy mirrors conservative rules
+ *  - GER30.cent expands to GER40/DE40 auto-scan aliases
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -19,6 +20,7 @@ const {
   SKIP_REASON,
   applyConservativeGate,
   buildConservativeScanBody,
+  autoScanSymbolCandidates,
   explainPrices,
   parseSide,
 } = require('../api/_lib/scanGate');
@@ -43,9 +45,9 @@ function run(name, fn) {
 }
 
 // —— Thresholds (must stay conservative) ——
-run('AUTO_TRADE_MIN_ACCURACY is 85', () => {
-  assert.strictEqual(AUTO_TRADE_MIN_ACCURACY, 85);
-  assert.ok(AUTO_TRADE_MIN_ACCURACY > 74, 'raised above legacy 74%');
+run('AUTO_TRADE_MIN_ACCURACY is 70', () => {
+  assert.strictEqual(AUTO_TRADE_MIN_ACCURACY, 70);
+  assert.strictEqual(AUTO_TRADE_MIN_ACCURACY, SCAN_SIGNAL_MIN_ACCURACY);
 });
 
 run('SCAN_SIGNAL_MIN_ACCURACY is 70', () => {
@@ -60,11 +62,21 @@ run('buildConservativeScanBody prefers skip + optional live MT5 id', () => {
   });
   assert.strictEqual(body.preferSkip, true);
   assert.strictEqual(body.noGuess, true);
-  assert.strictEqual(body.minAccuracy, 85);
+  assert.strictEqual(body.minAccuracy, 70);
   assert.strictEqual(body.strategy, 'right-edge-conservative');
   assert.strictEqual(body.id, 'mt5_token_xyz');
   assert.strictEqual(body.liveMt5, true);
   assert.ok(String(body.instructions).includes('Prefer SKIP'));
+});
+
+run('GER30.cent auto-scan candidates include GER40/DE40 aliases', () => {
+  const c = autoScanSymbolCandidates('GER30.cent');
+  assert.strictEqual(c[0], 'GER30.cent');
+  assert.ok(c.includes('GER30'));
+  assert.ok(c.includes('GER40.cent'));
+  assert.ok(c.includes('GER40'));
+  assert.ok(c.includes('DE40.cent'));
+  assert.ok(c.includes('DE40'));
 });
 
 // —— Price geometry ——
@@ -92,14 +104,27 @@ run('low accuracy → SKIP', () => {
   const gated = applyConservativeGate({
     ok: true,
     direction: 'buy',
-    accuracy: 74,
+    accuracy: 65,
     entryPrice: 1.1,
     stopLoss: 1.09,
   });
   assert.strictEqual(gated.skip, true);
   assert.strictEqual(gated.trade, false);
   assert.ok(String(gated.reason).includes('SKIP'));
-  assert.ok(String(gated.reason).includes('74%'));
+  assert.ok(String(gated.reason).includes('65%'));
+});
+
+run('70% live setup → trade allowed', () => {
+  const gated = applyConservativeGate({
+    ok: true,
+    direction: 'buy',
+    accuracy: 70,
+    entryPrice: 1.1,
+    stopLoss: 1.09,
+  });
+  assert.strictEqual(gated.skip, false);
+  assert.strictEqual(gated.trade, true);
+  assert.strictEqual(gated.direction, 'buy');
 });
 
 run('missing prices → SKIP (no invented levels)', () => {
@@ -235,7 +260,7 @@ const out = {
   },
   cases,
   summary:
-    'Conservative scanner gates: ≥85% accuracy, live prices required, bounce-against SKIP, clear SKIP reasons.',
+    'Conservative scanner gates: ≥70% accuracy, live prices required, bounce-against SKIP, clear SKIP reasons.',
 };
 
 const repoOutDir = path.join(__dirname, '..', 'artifacts');

@@ -5,23 +5,23 @@
  * • Right-edge only: bias from last 5–8 candles (rising → BUY, falling → SELL).
  * • Levels: BUY SL below / TPs above; SELL SL above / TPs below.
  * • TP ladder: 1R / 2R / 3R.
- * • Home Auto Trade gate: accuracy ≥ 85%, live prices, real symbol.
+ * • Home Auto Trade + Auto Scan gate: accuracy ≥ 70%, live prices, real symbol.
  * • Chart Scanner execute: Buy/Sell signal floor (≥70%) is enough for OrderSend.
  *   Max 15 trades, lot 0.01–1.
  */
 
 /**
- * Home Auto Trade Engine batch gate — prefer skip below this.
- * Chart Scanner OrderSend does NOT use this; see EXECUTE_MIN_ACCURACY.
+ * Home Auto Trade Engine / Auto Scan batch gate — prefer skip below this.
+ * Aligned with SCAN_SIGNAL_MIN_ACCURACY (70%) so 70–84% setups can trade.
  */
-export const AUTO_TRADE_MIN_ACCURACY = 85;
+export const AUTO_TRADE_MIN_ACCURACY = 70;
 
 /** Signals below this are treated as unclear / no direction for display tradeability. */
 export const SCAN_SIGNAL_MIN_ACCURACY = 70;
 
 /**
  * Chart Scanner Auto Open / Execute floor: a clear Buy/Sell signal is enough.
- * Matches SCAN_SIGNAL_MIN_ACCURACY so 78% Buy no longer blocks MT5 OrderSend.
+ * Matches SCAN_SIGNAL_MIN_ACCURACY / AUTO_TRADE_MIN_ACCURACY (70%).
  */
 export const EXECUTE_MIN_ACCURACY = SCAN_SIGNAL_MIN_ACCURACY;
 
@@ -214,8 +214,8 @@ export type AutoTradeGateInput = {
   requireMt5?: boolean;
   mt5Connected?: boolean;
   /**
-   * Accuracy floor. Default AUTO_TRADE_MIN_ACCURACY (85).
-   * Chart Scanner execute passes EXECUTE_MIN_ACCURACY (signal floor).
+   * Accuracy floor. Default AUTO_TRADE_MIN_ACCURACY (70).
+   * Chart Scanner execute passes EXECUTE_MIN_ACCURACY (same 70% floor).
    */
   minAccuracy?: number;
 };
