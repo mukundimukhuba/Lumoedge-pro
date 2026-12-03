@@ -275,6 +275,32 @@ export type NormalizedScan = {
   skipReason: string | null;
 };
 
+/**
+ * True when the scan never reached candle analysis (missing MT5 / symbol).
+ * These must surface as errors — not History "Skip 0%" + fake Signal ready.
+ */
+export function isScanReadinessFailure(raw: {
+  reason?: string | null;
+  error?: string | null;
+  skip?: boolean;
+  accuracy?: number;
+  direction?: string | null;
+}): boolean {
+  const reason = String(raw.reason || '');
+  const error = String(raw.error || '');
+  if (reason === SKIP_REASON.MT5_REQUIRED) return true;
+  if (/MetaTrader not connected|Connect MetaTrader|session expired/i.test(error)) {
+    return true;
+  }
+  if (
+    reason === SKIP_REASON.API_UNCLEAR &&
+    /Could not read symbol|symbol from the chart/i.test(error)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function normalizeScanResult(raw: ScanApiResponse): NormalizedScan {
   const directionRaw = String(raw.direction || '').toLowerCase();
   let direction: 'buy' | 'sell' | null = directionRaw.includes('sell')
@@ -307,8 +333,18 @@ export function normalizeScanResult(raw: ScanApiResponse): NormalizedScan {
     skipReason = SKIP_REASON.DEMO_SIGNAL;
   }
 
+  const readiness = isScanReadinessFailure({
+    reason: skipReason,
+    error: raw.error,
+    skip,
+    accuracy,
+    direction,
+  });
+
   return {
-    ok: Boolean(raw.ok),
+    // Readiness failures are never a successful analysis, even if a legacy
+    // server still replied ok:true + skip + accuracy 0.
+    ok: readiness ? false : Boolean(raw.ok),
     demo,
     accuracy,
     symbol: raw.symbol ? String(raw.symbol).replace(/\s+/g, '') : '',

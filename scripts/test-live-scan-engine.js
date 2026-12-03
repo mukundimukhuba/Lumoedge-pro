@@ -206,11 +206,42 @@ run('client Chart Scanner posts OCR symbol', () => {
     'utf8',
   );
   assert.ok(scanner.includes('symbol: ocrSym'));
+  assert.ok(scanner.includes('stampEdgesOcr'));
+  assert.ok(scanner.includes("setRadarStatus('NO SIGNAL')"));
+  assert.ok(scanner.includes("title: 'No trade'"));
+  // Skip path must never paint SIGNAL DETECTED (false Signal ready bug).
+  assert.ok(
+    /norm\.skip && !norm\.direction[\s\S]*?setRadarStatus\('NO SIGNAL'\)/.test(
+      scanner,
+    ),
+  );
   const api = fs.readFileSync(
     path.join(__dirname, '../mobile/src/scan/api.ts'),
     'utf8',
   );
   assert.ok(api.includes('extra?.symbol'));
+  assert.ok(api.includes('isScanReadinessFailure'));
+});
+
+run('Chart Scanner readiness failures are ok:false (not Skip 0% success)', () => {
+  const src = fs.readFileSync(
+    path.join(__dirname, '../api/scan/index.js'),
+    'utf8',
+  );
+  assert.ok(src.includes("ok: false"));
+  assert.ok(src.includes('MT5_REQUIRED'));
+  assert.ok(src.includes('Could not read symbol from the chart'));
+  // Must not advertise missing-MT5 as a successful ok:true skip anymore.
+  assert.ok(!/if \(!id\) \{[\s\S]*?ok:\s*true[\s\S]*?MT5_REQUIRED/.test(src));
+});
+
+run('PriceHistoryEx sorts candles oldest→newest when Time present', () => {
+  const src = fs.readFileSync(
+    path.join(__dirname, '../api/_lib/mt5Live.js'),
+    'utf8',
+  );
+  assert.ok(src.includes('candleTimeMs'));
+  assert.ok(src.includes('candles.sort'));
 });
 
 run('apiRoot no longer hardcodes dead vision host', () => {

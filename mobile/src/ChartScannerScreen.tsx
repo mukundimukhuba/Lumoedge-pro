@@ -26,6 +26,7 @@ import { popToHome } from './navPush';
 import { loadMt5Token } from './brokers/mt5Token';
 import { preserveBrokerSymbol } from './brokers/symbolMeta';
 import {
+  isScanReadinessFailure,
   normalizeScanResult,
   postChartScan,
 } from './scan/api';
@@ -83,7 +84,8 @@ type RadarStatus =
   | 'INITIALISING'
   | 'ANALYSING'
   | 'DETECTING'
-  | 'SIGNAL DETECTED';
+  | 'SIGNAL DETECTED'
+  | 'NO SIGNAL';
 
 type HistoryEntry = PersistedHistoryEntry;
 
@@ -185,13 +187,24 @@ function deriveEnginePhase(
     };
   }
   if (stages[4] === 'done') {
+    if (stages[5] === 'blocked') {
+      return {
+        phase: 'blocked',
+        title: 'No trade',
+        detail: 'Scanner preferred SKIP — Auto Open idle',
+      };
+    }
+    if (stages[5] === 'done' || stages[6] === 'done') {
+      return {
+        phase: 'signal',
+        title: 'Trades opened',
+        detail: 'OrderSend complete',
+      };
+    }
     return {
-      phase: stages[5] === 'blocked' ? 'blocked' : 'signal',
+      phase: 'signal',
       title: 'Signal ready',
-      detail:
-        stages[5] === 'blocked'
-          ? 'Execute / Confirm wait for a live engine'
-          : 'Pipeline complete',
+      detail: 'Buy/Sell ≥70% — Auto Open or confirm execute',
     };
   }
   if (stages[1] === 'done' && stages[2] === 'done') {
@@ -383,6 +396,24 @@ function useLiveTradeEngineAvailable(mt5Token: string | null) {
   return Boolean(String(mt5Token || '').trim());
 }
 
+/** Stamp OCR symbol/TF onto the image URI so /api/scan always sees them. */
+export function stampEdgesOcr(
+  uri: string,
+  symbol: string | null | undefined,
+  timeframe?: string | null,
+): string {
+  const base = String(uri || '').split('#')[0];
+  const sym = String(symbol || '')
+    .trim()
+    .replace(/\s+/g, '');
+  if (!base || !sym) return base || String(uri || '');
+  const tf = String(timeframe || 'H1')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  return `${base}#edgesocr=${encodeURIComponent(sym)}|${encodeURIComponent(tf || 'H1')}`;
+}
+
 function EdgesRadar({
   accent,
   status,
@@ -397,10 +428,7 @@ function EdgesRadar({
   const spin = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
   const lock = useRef(new Animated.Value(0.4)).current;
-  const busy =
-    status === 'ANALYSING' ||
-    status === 'DETECTING' ||
-    status === 'SIGNAL DETECTED';
+  const busy = status === 'ANALYSING' || status === 'DETECTING';
   const locked = status === 'SIGNAL DETECTED';
 
   // Web: native driver can stall / flash; use JS driver there.
@@ -1076,7 +1104,6 @@ export function ChartScannerScreen() {
         setRadarStatus('INITIALISING');
         return;
       }
-      setChartUri(normalized);
 
       // Brief analysing beat, then detecting
       await new Promise((r) => setTimeout(r, 500));
@@ -1088,17 +1115,36 @@ export function ChartScannerScreen() {
       if (wait) await new Promise((r) => setTimeout(r, wait));
       if (gen !== ocrGen.current) return;
 
-      if (detected.symbol) {
-        setSymbol(resolveSymbol(detected.symbol));
-        setTimeframe(detected.timeframe);
-      } else {
-        // Native / hard OCR miss: keep the image and let vision /api/scan read labels.
+      // OCR first; Quotes selection as fallback when Tesseract / native OCR misses.
+      // Vision upstream is dead — never rely on it for the ticker.
+      const fallbackRaw =
+        !detected.symbol && selected?.length
+          ? String(selected[0] || '').trim()
+          : '';
+      const resolved = detected.symbol
+        ? resolveSymbol(detected.symbol)
+        : fallbackRaw
+          ? resolveSymbol(fallbackRaw)
+          : null;
+      const tf = detected.timeframe || null;
+
+      if (resolved) {
+        setSymbol(resolved);
+        setTimeframe(tf);
         setDetectError(null);
+        setChartUri(stampEdgesOcr(normalized, resolved, tf));
+      } else {
+        setSymbol(null);
+        setTimeframe(null);
+        setChartUri(normalized);
+        setDetectError(
+          'Could not read a symbol from this chart. Upload a clear MT5 screenshot with the pair visible, or select the symbol under Quotes first.',
+        );
       }
 
       setStage2('done');
       setRadarStatus('ANALYSING');
-      setScanPromptOpen(true);
+      if (resolved) setScanPromptOpen(true);
     } catch {
       if (gen !== ocrGen.current) return;
       setDetectError('Chart read failed. Try another screenshot.');
@@ -1440,6 +1486,19 @@ export function ChartScannerScreen() {
       return;
     }
 
+    const ocrSym = String(symbol || '')
+      .trim()
+      .replace(/\s+/g, '');
+    const ocrTf = timeframe || '—';
+    if (!ocrSym) {
+      setStage3('error');
+      setDetectError(
+        'Could not read a symbol from this chart. Retake a clearer MT5 screenshot, or pick the symbol under Quotes first.',
+      );
+      setRadarStatus('INITIALISING');
+      return;
+    }
+
     clearScanTimers();
     scanAbort.current?.abort();
     const ac = new AbortController();
@@ -1452,9 +1511,7 @@ export function ChartScannerScreen() {
     setRadarStatus('ANALYSING');
     setScansLeft((n) => Math.max(0, n - 1));
 
-    const uriSnap = chartUri;
-    const ocrSym = symbol;
-    const ocrTf = timeframe || '—';
+    const uriSnap = stampEdgesOcr(chartUri, ocrSym, ocrTf);
     const autoOpenSnap = autoOpenTrades;
 
     const t1 = setTimeout(() => {
@@ -1466,6 +1523,18 @@ export function ChartScannerScreen() {
     void (async () => {
       const started = Date.now();
       const token = String(mt5Token || '').trim() || (await loadMt5Token());
+      if (!String(token || '').trim()) {
+        setStage3('error');
+        setStage4('error');
+        setStage5('blocked');
+        setStage6('blocked');
+        setRadarStatus('INITIALISING');
+        setDetectError(
+          'Connect MetaTrader first. Chart Scanner needs live prices — will not invent levels.',
+        );
+        setScansLeft((n) => Math.min(DEFAULT_SCANS_PER_DAY, n + 1));
+        return;
+      }
       const apiRes = await postChartScan(uriSnap, {
         signal: ac.signal,
         mt5Id: token,
@@ -1476,25 +1545,47 @@ export function ChartScannerScreen() {
       if (wait) await new Promise((r) => setTimeout(r, wait));
       if (ac.signal.aborted) return;
 
-      if (!apiRes.ok) {
+      const norm = normalizeScanResult(apiRes);
+      if (
+        isScanReadinessFailure({
+          reason: norm.skipReason || apiRes.reason,
+          error: norm.error || apiRes.error,
+        })
+      ) {
         setStage3('error');
         setStage4('error');
+        setStage5('blocked');
+        setStage6('blocked');
         setRadarStatus('INITIALISING');
-        setDetectError(apiRes.error || 'Scan failed.');
+        setDetectError(
+          norm.error ||
+            apiRes.error ||
+            norm.skipReason ||
+            'Scan failed — reconnect MetaTrader or retake the chart.',
+        );
         return;
       }
 
-      const norm = normalizeScanResult(apiRes);
+      if (!apiRes.ok || !norm.ok) {
+        setStage3('error');
+        setStage4('error');
+        setRadarStatus('INITIALISING');
+        setDetectError(norm.error || apiRes.error || 'Scan failed.');
+        return;
+      }
+
       const mt5Live = Boolean(String(token || '').trim());
 
       if (norm.skip && !norm.direction) {
+        // Real strategy SKIP (flat / bounce / weak) — never fake SIGNAL DETECTED.
         setStage3('done');
         setStage4('done');
         setStage5('blocked');
         setStage6('blocked');
-        setRadarStatus('SIGNAL DETECTED');
+        setRadarStatus('NO SIGNAL');
         const skipLine = norm.skipReason || SKIP_REASON.API_UNCLEAR;
         const sym = resolveSymbol(norm.symbol || ocrSym || '—');
+        setSymbol(sym);
         const tf = norm.timeframe || ocrTf || '—';
         const explanation =
           norm.summary ||
@@ -1619,7 +1710,8 @@ export function ChartScannerScreen() {
 
       setOutcome(nextOutcome);
       setStage4('done');
-      setRadarStatus('SIGNAL DETECTED');
+      // Only a gate-passed Buy/Sell is "SIGNAL DETECTED". Blocked setups are NO SIGNAL.
+      setRadarStatus(gate.allowed ? 'SIGNAL DETECTED' : 'NO SIGNAL');
       pushHistory({
         id: `scan_${Date.now()}`,
         symbol: sym,
@@ -1638,6 +1730,7 @@ export function ChartScannerScreen() {
       if (gate.allowed) {
         setStage5('done');
         setStage6('idle');
+        // Auto Open Trades ON → OrderSend when confidence ≥ EXECUTE_MIN_ACCURACY (70%).
         if (autoOpenSnap) {
           await sendTradesForOutcome(
             nextOutcome,
@@ -1680,9 +1773,15 @@ export function ChartScannerScreen() {
   const statusColor =
     radarStatus === 'SIGNAL DETECTED'
       ? BASE.green
-      : radarStatus === 'INITIALISING'
+      : radarStatus === 'NO SIGNAL'
         ? BASE.muted
-        : accent;
+        : radarStatus === 'INITIALISING'
+          ? BASE.muted
+          : accent;
+
+  const outcomeIsSkip =
+    Boolean(outcome) &&
+    (!outcome?.side || /^skip/i.test(String(outcome?.bias || '')));
 
   return (
     <View style={styles.root}>
@@ -1861,14 +1960,22 @@ export function ChartScannerScreen() {
             style={[
               styles.resultCard,
               {
-                borderColor: hexToRgba(BASE.green, 0.55),
-                backgroundColor: hexToRgba(BASE.green, 0.08),
+                borderColor: hexToRgba(
+                  outcomeIsSkip ? BASE.muted : BASE.green,
+                  outcomeIsSkip ? 0.45 : 0.55,
+                ),
+                backgroundColor: hexToRgba(
+                  outcomeIsSkip ? BASE.muted : BASE.green,
+                  outcomeIsSkip ? 0.06 : 0.08,
+                ),
               },
             ]}
           >
             <View style={styles.resultTop}>
               <View>
-                <Text style={styles.resultEyebrow}>Signal detected</Text>
+                <Text style={styles.resultEyebrow}>
+                  {outcomeIsSkip ? 'No trade' : 'Signal detected'}
+                </Text>
                 <Text style={styles.resultSym}>
                   {symbol}
                   {outcome.timeframe && outcome.timeframe !== '—'
@@ -1876,7 +1983,12 @@ export function ChartScannerScreen() {
                     : ''}
                 </Text>
               </View>
-              <Text style={[styles.resultBias, { color: BASE.green }]}>
+              <Text
+                style={[
+                  styles.resultBias,
+                  { color: outcomeIsSkip ? BASE.muted : BASE.green },
+                ]}
+              >
                 {outcome.bias}
               </Text>
             </View>
@@ -1887,15 +1999,20 @@ export function ChartScannerScreen() {
             <View
               style={[
                 styles.confTrack,
-                { backgroundColor: hexToRgba(BASE.green, 0.18) },
+                {
+                  backgroundColor: hexToRgba(
+                    outcomeIsSkip ? BASE.muted : BASE.green,
+                    0.18,
+                  ),
+                },
               ]}
             >
               <View
                 style={[
                   styles.confFill,
                   {
-                    width: `${outcome.confidence}%`,
-                    backgroundColor: BASE.green,
+                    width: `${Math.max(0, Math.min(100, outcome.confidence))}%`,
+                    backgroundColor: outcomeIsSkip ? BASE.muted : BASE.green,
                   },
                 ]}
               />

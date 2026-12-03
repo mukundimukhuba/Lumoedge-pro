@@ -662,20 +662,66 @@ async function fetchPriceHistoryEx({
       ) {
         return null;
       }
-      return { open, high, low, close };
+      const time = candleTimeMs(b);
+      return { open, high, low, close, time };
     })
     .filter(Boolean);
+
+  // Session bias needs oldest → newest. mt5rest may return either order.
+  if (candles.some((c) => c.time != null)) {
+    candles.sort((a, b) => (a.time || 0) - (b.time || 0));
+  }
 
   if (candles.length < 5) {
     return {
       ok: false,
       status: 502,
       error: 'Not enough live candles from broker',
-      candles,
+      candles: candles.map(({ open, high, low, close }) => ({
+        open,
+        high,
+        low,
+        close,
+      })),
     };
   }
 
-  return { ok: true, status: 200, candles, symbol: sym, timeFrame: tf };
+  return {
+    ok: true,
+    status: 200,
+    candles: candles.map(({ open, high, low, close }) => ({
+      open,
+      high,
+      low,
+      close,
+    })),
+    symbol: sym,
+    timeFrame: tf,
+  };
+}
+
+/** Best-effort bar timestamp (ms) for chronological sort. */
+function candleTimeMs(bar) {
+  const raw = pick(bar, [
+    'time',
+    'Time',
+    'timestamp',
+    'Timestamp',
+    'date',
+    'Date',
+    'TimeOpen',
+    'timeOpen',
+  ]);
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    // Heuristic: .NET ticks / unix seconds / unix ms.
+    if (raw > 1e14) return Math.round((raw - 621355968000000000) / 10000);
+    if (raw > 1e12) return Math.round(raw);
+    if (raw > 1e9) return Math.round(raw * 1000);
+    return Math.round(raw);
+  }
+  const parsed = Date.parse(String(raw));
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function num(v, fallback = null) {
