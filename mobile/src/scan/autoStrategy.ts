@@ -114,7 +114,7 @@ function sessionStrengthPct(
 /** Map session strength → accuracy band; never inflate past evidence. */
 export function accuracyFromStrength(strength: number): number {
   if (strength < MIN_SESSION_MOVE_PCT) return 0;
-  // 0.28 → ~85, 0.45 → ~90, 0.70+ → ~94
+  // 0.28 → ~80, 0.45 → ~86, 0.70+ → ~94 (gate floor 70%)
   const raw = 70 + strength * 35;
   return Math.max(
     0,

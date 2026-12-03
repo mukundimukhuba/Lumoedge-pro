@@ -3,7 +3,8 @@
  * Run: node scripts/test-scanner-execute.js
  *
  * Asserts:
- *  - Execute gate uses signal floor (70%), not 85% — 78% Buy must OrderSend
+ *  - Execute + Auto Trade gate aligned at 70% — 78% Buy must OrderSend
+ *  - Below 70% still SKIP
  *  - US30.CENT / XAUUSD.CENT heal to .cent for OrderSend
  *  - Daily Johannesburg history reset
  */
@@ -100,7 +101,7 @@ function resolveOrderSymbol(raw, hints) {
 }
 
 // Mirror strategy execute gate (Chart Scanner OrderSend floor).
-const AUTO_TRADE_MIN_ACCURACY = 85;
+const AUTO_TRADE_MIN_ACCURACY = 70;
 const SCAN_SIGNAL_MIN_ACCURACY = 70;
 const EXECUTE_MIN_ACCURACY = SCAN_SIGNAL_MIN_ACCURACY;
 
@@ -204,7 +205,7 @@ run('Order symbol without hint heals .CENT → .cent', () => {
   assert.strictEqual(resolveOrderSymbol('US30.cent'), 'US30.cent');
 });
 
-run('78% Buy passes execute gate (signal floor), fails legacy 85%', () => {
+run('78% Buy passes default 70% gate and execute floor', () => {
   const base = {
     accuracy: 78,
     side: 'buy',
@@ -214,10 +215,9 @@ run('78% Buy passes execute gate (signal floor), fails legacy 85%', () => {
     requireMt5: true,
     mt5Connected: true,
   };
-  const legacy = evaluateAutoTradeGate(base);
-  assert.strictEqual(legacy.allowed, false, '85% default still blocks 78%');
-  assert.ok(String(legacy.skipReason).includes('78%'));
-  assert.ok(String(legacy.skipReason).includes('85%'));
+  const auto = evaluateAutoTradeGate(base);
+  assert.strictEqual(auto.allowed, true, '70% Auto Trade gate allows 78%');
+  assert.strictEqual(auto.skipReason, null);
 
   const exec = evaluateAutoTradeGate({
     ...base,

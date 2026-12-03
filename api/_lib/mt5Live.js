@@ -987,7 +987,9 @@ function inferSymbolDescription(name, infoDescription) {
     US30: 'Dow Jones 30',
     SPX500: 'S&P 500',
     UK100: 'FTSE 100',
+    GER30: 'DAX 30 (legacy)',
     GER40: 'DAX 40',
+    DE40: 'DAX 40',
     USOIL: 'Crude Oil',
   };
   if (MAP[base]) return MAP[base];

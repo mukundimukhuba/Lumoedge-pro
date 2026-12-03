@@ -208,7 +208,9 @@ export const SYMBOLS = [
   'US30',
   'SPX500',
   'UK100',
+  'GER30',
   'GER40',
+  'DE40',
   'USOIL',
 ] as const;
 

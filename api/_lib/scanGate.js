@@ -3,7 +3,7 @@
  * Prefer SKIP over a bad trade. Never invent prices.
  */
 
-const AUTO_TRADE_MIN_ACCURACY = 85;
+const AUTO_TRADE_MIN_ACCURACY = 70;
 const SCAN_SIGNAL_MIN_ACCURACY = 70;
 const MAX_STOP_PCT = 0.08;
 const MIN_STOP_PCT = 0.00015;
@@ -167,6 +167,45 @@ function buildConservativeScanBody(body) {
   return payload;
 }
 
+/**
+ * Auto Scan symbol candidates for brokers that use legacy / alias tickers
+ * (e.g. GER30.cent → GER40 / DE40). Keep broker spelling first for OrderSend.
+ */
+function autoScanSymbolCandidates(symbol) {
+  const raw = String(symbol || '')
+    .trim()
+    .replace(/\s+/g, '');
+  if (!raw) return [];
+  const out = [];
+  const seen = new Set();
+  const push = (s) => {
+    const v = String(s || '').trim();
+    if (!v) return;
+    const key = v.toUpperCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(v);
+  };
+
+  push(raw);
+  const m = raw.match(/^(.*?)((?:\.[A-Za-z0-9_]+)?)$/);
+  const root = m ? m[1] : raw;
+  const suffix = m ? m[2] : '';
+  if (suffix) push(root);
+
+  const rootUpper = root.toUpperCase();
+  const aliases = {
+    GER30: ['GER40', 'DE40'],
+    GER40: ['DE40', 'GER30'],
+    DE40: ['GER40', 'GER30'],
+  };
+  for (const alt of aliases[rootUpper] || []) {
+    push(alt + suffix);
+    push(alt);
+  }
+  return out;
+}
+
 module.exports = {
   AUTO_TRADE_MIN_ACCURACY,
   SCAN_SIGNAL_MIN_ACCURACY,
@@ -175,6 +214,7 @@ module.exports = {
   applyConservativeGate,
   buildConservativeScanBody,
   normalizeScanImageDataUrl,
+  autoScanSymbolCandidates,
   parseSide,
   explainPrices,
 };
