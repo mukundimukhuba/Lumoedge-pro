@@ -297,13 +297,14 @@ export function GlobalEventsChip({
             >
               <Text style={styles.sheetTitle}>Upcoming events</Text>
               <Text style={styles.sheetHint}>
-                Published from Mentors Portal → Add Directions
+                Mentor directions for today — same feed as Add Directions
+                (no full calendar required)
               </Text>
               <ScrollView style={{ maxHeight: 320 }}>
                 {events.length === 0 ? (
                   <Text style={styles.empty}>
                     No upcoming events yet. When a mentor publishes a
-                    direction, it appears here and on the events calendar.
+                    direction, it appears here for everyone.
                   </Text>
                 ) : (
                   events.map((e) => (

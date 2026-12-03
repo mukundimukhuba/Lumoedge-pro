@@ -164,10 +164,16 @@ async function listSignalEventsSince(
   }
 }
 
-/** Upcoming directions for the floating events orb (near-term window). */
+/** Start of current UTC day — keeps today's directions in the orb popup. */
+export function upcomingSinceIsoDefault(): string {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  return d.toISOString();
+}
+
+/** Upcoming directions for the floating events orb (today + future). */
 export async function listUpcomingSignalEvents(): Promise<SignalEvent[]> {
-  const sinceIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  return listSignalEventsSince(sinceIso, 50);
+  return listSignalEventsSince(upcomingSinceIsoDefault(), 50);
 }
 
 /** Month calendar feed — from the 1st of `month` (local) onward. */
@@ -185,7 +191,8 @@ export async function publishSignalEvent(input: {
   startsAt: string;
   note?: string;
   publishedByEmail?: string;
-  eaId: string;
+  /** Optional — assistants may publish without owning an EA. */
+  eaId?: string;
   eaName?: string;
 }): Promise<{ ok: boolean; event?: SignalEvent; error?: string }> {
   const event: SignalEvent = {
@@ -196,7 +203,7 @@ export async function publishSignalEvent(input: {
     startsAt: input.startsAt,
     note: input.note?.trim() || null,
     publishedByEmail: input.publishedByEmail || null,
-    eaId: input.eaId,
+    eaId: input.eaId || null,
     eaName: input.eaName || null,
     createdAt: new Date().toISOString(),
   };
@@ -217,7 +224,7 @@ export async function publishSignalEvent(input: {
         symbol: event.symbol || undefined,
         startsAt: event.startsAt,
         note: event.note || undefined,
-        eaId: input.eaId,
+        eaId: input.eaId || undefined,
         eaName: input.eaName,
       }),
     });
@@ -279,6 +286,103 @@ export async function publishSignalEvent(input: {
     return {
       ok: false,
       event,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function updateSignalEvent(input: {
+  id: string;
+  title: string;
+  direction: SignalEvent['direction'];
+  symbol?: string;
+  startsAt: string;
+  note?: string;
+  publishedByEmail?: string;
+  eaId?: string;
+  eaName?: string;
+  clearEa?: boolean;
+}): Promise<{ ok: boolean; event?: SignalEvent; error?: string }> {
+  const id = String(input.id || '').trim();
+  if (!id) return { ok: false, error: 'Missing signal id' };
+
+  try {
+    const res = await fetch(`${apiBase()}/api/signals/update`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id,
+        actorEmail: input.publishedByEmail,
+        title: input.title.trim(),
+        direction: input.direction,
+        symbol: input.symbol?.trim().toUpperCase() || undefined,
+        startsAt: input.startsAt,
+        note: input.note?.trim() || undefined,
+        eaId: input.clearEa ? undefined : input.eaId || undefined,
+        eaName: input.clearEa ? undefined : input.eaName,
+        clearEa: Boolean(input.clearEa),
+      }),
+    });
+    const data = (await res.json()) as Record<string, unknown>;
+    if (res.ok && data.ok && data.event) {
+      const saved = eventFromRow(data.event as Record<string, unknown>);
+      const local = await loadLocalEvents();
+      await saveLocalEvents(
+        [saved, ...local.filter((e) => e.id !== id)].slice(0, 100),
+      );
+      return { ok: true, event: saved };
+    }
+    return {
+      ok: false,
+      error:
+        safeMessageFromApiBody(data, 'portal') ||
+        'Could not update direction',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function deleteSignalEvent(input: {
+  id: string;
+  publishedByEmail?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const id = String(input.id || '').trim();
+  if (!id) return { ok: false, error: 'Missing signal id' };
+
+  try {
+    const res = await fetch(`${apiBase()}/api/signals/delete`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id,
+        actorEmail: input.publishedByEmail,
+      }),
+    });
+    const data = (await res.json()) as Record<string, unknown>;
+    if (res.ok && data.ok) {
+      const local = await loadLocalEvents();
+      await saveLocalEvents(local.filter((e) => e.id !== id));
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error:
+        safeMessageFromApiBody(data, 'portal') ||
+        'Could not delete direction',
+    };
+  } catch (err) {
+    return {
+      ok: false,
       error: err instanceof Error ? err.message : String(err),
     };
   }

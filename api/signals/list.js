@@ -1,45 +1,19 @@
 const { applyCors, json, readJsonBody } = require('../_lib/cors');
 const { getSupabaseAdmin, sbFetch } = require('../_lib/supabaseAdmin');
+const {
+  mapSignalEvent,
+  upcomingSinceIsoDefault,
+} = require('../_lib/signalAccess');
 
 /**
  * GET|POST /api/signals/list
  * Upcoming calendar / direction signals (shared DB via service role).
  * Optional body/query: { sinceIso?, limit? }
+ *
+ * Default sinceIso = start of current UTC day so today's published
+ * directions appear in the floating Upcoming events orb (not only
+ * the last hour / full calendar month).
  */
-
-function mapEvent(row) {
-  const dir = String(row.direction || 'watch').toLowerCase();
-  return {
-    id: String(row.id),
-    title: String(row.title || ''),
-    direction:
-      dir === 'buy' || dir === 'sell' || dir === 'news' ? dir : 'watch',
-    symbol: row.symbol != null ? String(row.symbol) : null,
-    startsAt: String(row.starts_at || row.startsAt || new Date().toISOString()),
-    note: row.note != null ? String(row.note) : null,
-    publishedByEmail:
-      row.published_by_email != null
-        ? String(row.published_by_email)
-        : row.publishedByEmail != null
-          ? String(row.publishedByEmail)
-          : null,
-    eaId:
-      row.ea_id != null
-        ? String(row.ea_id)
-        : row.eaId != null
-          ? String(row.eaId)
-          : null,
-    eaName:
-      row.ea_name != null
-        ? String(row.ea_name)
-        : row.eaName != null
-          ? String(row.eaName)
-          : null,
-    createdAt: String(
-      row.created_at || row.createdAt || new Date().toISOString(),
-    ),
-  };
-}
 
 module.exports = async function handler(req, res) {
   applyCors(res);
@@ -80,8 +54,7 @@ module.exports = async function handler(req, res) {
   }
 
   const sinceIso =
-    String(body.sinceIso || '').trim() ||
-    new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    String(body.sinceIso || '').trim() || upcomingSinceIsoDefault();
   const limit = Math.min(
     100,
     Math.max(1, Math.floor(Number(body.limit) || 50)),
@@ -97,7 +70,8 @@ module.exports = async function handler(req, res) {
     if (sel.ok && Array.isArray(sel.json)) {
       return json(res, 200, {
         ok: true,
-        events: sel.json.map(mapEvent),
+        events: sel.json.map(mapSignalEvent),
+        sinceIso,
       });
     }
     return json(res, 502, {
