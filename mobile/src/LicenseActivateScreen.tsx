@@ -36,6 +36,8 @@ export function LicenseActivateScreen() {
     refreshClientSubscription,
     refreshScopedLicenseKeys,
     licenseKeys,
+    licenseDeviceNotice,
+    clearLicenseDeviceNotice,
   } = useAppState();
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
@@ -145,6 +147,19 @@ export function LicenseActivateScreen() {
             <Text style={styles.meta}>Signed in as {eaAccess?.email}</Text>
           </View>
 
+          {licenseDeviceNotice ? (
+            <View style={styles.noticeBox}>
+              <Text style={styles.noticeText}>{licenseDeviceNotice}</Text>
+              <Pressable
+                onPress={clearLicenseDeviceNotice}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss device notice"
+              >
+                <Text style={styles.noticeDismiss}>Dismiss</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {myKey ? (
             <View style={styles.issuedBox}>
               <Text style={styles.issuedLabel}>YOUR LICENSE KEY</Text>
@@ -176,7 +191,11 @@ export function LicenseActivateScreen() {
                 {busy ? (
                   <ActivityIndicator color="#041018" />
                 ) : (
-                  <Text style={styles.ctaText}>Activate this key</Text>
+                  <Text style={styles.ctaText}>
+                    {licenseDeviceNotice
+                      ? 'Use this device'
+                      : 'Activate this key'}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -217,13 +236,18 @@ export function LicenseActivateScreen() {
               {busy ? (
                 <ActivityIndicator color="#041018" />
               ) : (
-                <Text style={styles.ctaText}>Activate EA</Text>
+                <Text style={styles.ctaText}>
+                  {licenseDeviceNotice ? 'Use this device' : 'Activate EA'}
+                </Text>
               )}
             </Pressable>
 
             <Text style={styles.fine}>
               Only the key your mentor generated for{' '}
               {eaAccess?.email || 'your email'} will activate.
+              {licenseDeviceNotice
+                ? ' Activating here moves the license off the other device.'
+                : ''}
             </Text>
           </View>
         </ScrollView>
@@ -271,6 +295,28 @@ const styles = StyleSheet.create({
     gap: 4,
     marginBottom: 14,
     backgroundColor: 'rgba(12,18,32,0.85)',
+  },
+  noticeBox: {
+    width: '100%',
+    maxWidth: 400,
+    borderWidth: 1,
+    borderColor: 'rgba(251,191,36,0.45)',
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+    marginBottom: 14,
+    backgroundColor: 'rgba(66,48,12,0.55)',
+  },
+  noticeText: {
+    color: '#FDE68A',
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  noticeDismiss: {
+    color: '#FBBF24',
+    fontSize: 12,
+    fontWeight: '700',
   },
   meta: { color: '#9CA3AF', fontSize: 12, lineHeight: 17 },
   form: {
