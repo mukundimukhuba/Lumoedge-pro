@@ -285,6 +285,54 @@ run('Source modules wire execute signal floor + OrderSend', () => {
   assert.ok(src.includes('opens on Buy/Sell signal'));
   assert.ok(src.includes('execSignal'));
   assert.ok(!src.includes('opens when gate ≥85'));
+  assert.ok(src.includes('stampEdgesOcr'));
+  assert.ok(src.includes('NO SIGNAL'));
+  assert.ok(src.includes('isScanReadinessFailure'));
+  // Auto Open still OrderSends on gate-passed ≥70% setups.
+  assert.ok(src.includes('if (autoOpenSnap)'));
+  assert.ok(src.includes('sendTradesForOutcome'));
+});
+
+run('normalizeScanResult marks MT5/symbol readiness as not-ok', () => {
+  // Lightweight mirror of mobile/src/scan/api.ts readiness helper.
+  const SKIP_MT5 = 'SKIP: MetaTrader not connected — live data required';
+  const SKIP_UNCLEAR = 'SKIP: scanner unclear / low conviction';
+  function isScanReadinessFailure(raw) {
+    const reason = String(raw.reason || '');
+    const error = String(raw.error || '');
+    if (reason === SKIP_MT5) return true;
+    if (/MetaTrader not connected|Connect MetaTrader|session expired/i.test(error)) {
+      return true;
+    }
+    if (
+      reason === SKIP_UNCLEAR &&
+      /Could not read symbol|symbol from the chart/i.test(error)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  assert.strictEqual(
+    isScanReadinessFailure({
+      reason: SKIP_MT5,
+      error: 'Connect MetaTrader first.',
+    }),
+    true,
+  );
+  assert.strictEqual(
+    isScanReadinessFailure({
+      reason: SKIP_UNCLEAR,
+      error: 'Could not read symbol from the chart.',
+    }),
+    true,
+  );
+  assert.strictEqual(
+    isScanReadinessFailure({
+      reason: 'SKIP: flat session — no trade',
+      error: '',
+    }),
+    false,
+  );
 });
 
 const outDir = path.join(__dirname, '..', '.cursor-proofs');

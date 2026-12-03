@@ -91,9 +91,11 @@ module.exports = async function handler(req, res) {
     }
 
     // Local live-candle fallback — works with broker bridge (no vision host).
+    // Readiness failures are ok:false so the client never paints a fake
+    // "SIGNAL DETECTED / Signal ready" + History "Skip 0%" for a no-op scan.
     if (!id) {
       return json(res, 200, {
-        ok: true,
+        ok: false,
         skip: true,
         trade: false,
         accuracy: 0,
@@ -107,7 +109,7 @@ module.exports = async function handler(req, res) {
     }
     if (!symbol) {
       return json(res, 200, {
-        ok: true,
+        ok: false,
         skip: true,
         trade: false,
         accuracy: 0,
