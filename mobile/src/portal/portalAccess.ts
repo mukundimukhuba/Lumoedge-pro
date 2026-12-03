@@ -30,7 +30,7 @@ export const ALL_NAV = [
   { id: 'settings', label: 'Settings' },
   { id: 'mentor-commission', label: 'Mentor Commission' },
   { id: 'self-hosting', label: 'Self Hosting' },
-  { id: 'add-signal-direction', label: 'Add Signal Direction' },
+  { id: 'add-signal-direction', label: 'Add Directions' },
 ] as const;
 
 export type NavId = (typeof ALL_NAV)[number]['id'];

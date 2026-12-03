@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -9,9 +9,11 @@ import {
 import { useAppState } from '../../AppState';
 import {
   listUpcomingSignalEvents,
+  parseDirectionHeadline,
   publishSignalEvent,
   type SignalEvent,
 } from '../data/signalsApi';
+import { scopeCatalogForMentor } from '../mentorScope';
 
 const ACCENT = '#7C5CFF';
 
@@ -24,10 +26,15 @@ function defaultStartsAt() {
 }
 
 export function SignalDirectionPanel() {
-  const { mentor } = useAppState();
+  const { mentor, eas } = useAppState();
+  const myEas = useMemo(
+    () => scopeCatalogForMentor(eas, [], mentor?.email).eas,
+    [eas, mentor?.email],
+  );
   const [title, setTitle] = useState('');
   const [direction, setDirection] = useState<SignalEvent['direction']>('buy');
   const [symbol, setSymbol] = useState('');
+  const [eaId, setEaId] = useState(myEas[0]?.id || '');
   const [startsAt, setStartsAt] = useState(defaultStartsAt());
   const [note, setNote] = useState('');
   const [events, setEvents] = useState<SignalEvent[]>([]);
@@ -43,18 +50,43 @@ export function SignalDirectionPanel() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!myEas.some((e) => e.id === eaId)) {
+      setEaId(myEas[0]?.id || '');
+    }
+  }, [myEas, eaId]);
+
+  const activeEa = myEas.find((e) => e.id === eaId) || myEas[0];
+
+  const onTitleChange = (text: string) => {
+    setTitle(text);
+    const parsed = parseDirectionHeadline(text);
+    if (parsed.direction) setDirection(parsed.direction);
+    if (parsed.symbol) setSymbol(parsed.symbol);
+  };
+
   const onPublish = async () => {
     setFlash('');
     setFlashErr(false);
     if (!title.trim()) {
       setFlashErr(true);
-      setFlash('Enter an event / direction title');
+      setFlash('Write a direction message, e.g. nfp buy xauusd');
+      return;
+    }
+    if (!activeEa) {
+      setFlashErr(true);
+      setFlash('Choose which EA this direction goes to (create one under Manage EAs).');
       return;
     }
     const iso = new Date(startsAt).toISOString();
     if (Number.isNaN(Date.parse(iso))) {
       setFlashErr(true);
       setFlash('Enter a valid start time (YYYY-MM-DDTHH:mm)');
+      return;
+    }
+    if (!mentor?.email) {
+      setFlashErr(true);
+      setFlash('Sign in again to publish directions.');
       return;
     }
 
@@ -66,7 +98,9 @@ export function SignalDirectionPanel() {
         symbol: symbol.trim() || undefined,
         startsAt: iso,
         note: note.trim() || undefined,
-        publishedByEmail: mentor?.email,
+        publishedByEmail: mentor.email,
+        eaId: activeEa.id,
+        eaName: activeEa.name,
       });
       if (!res.ok) {
         setFlashErr(true);
@@ -74,7 +108,9 @@ export function SignalDirectionPanel() {
       } else {
         setFlashErr(false);
         setFlash(
-          'Published — the global events chip will show this for everyone with upcoming events.',
+          `Published to calendar · ${activeEa.name}${
+            symbol.trim() ? ` · ${symbol.trim().toUpperCase()}` : ''
+          }. Students see it on Events Calendar / the floating events orb.`,
         );
         setTitle('');
         setNote('');
@@ -88,19 +124,30 @@ export function SignalDirectionPanel() {
   return (
     <View style={styles.wrap}>
       <Text style={styles.hint}>
-        Write an event direction and publish it to the global floating events
-        surface so people can see and execute if they want.
+        Write a direction (e.g. nfp buy xauusd), add details, choose which of
+        your EAs it goes to, then publish — it appears on the shared events
+        calendar for everyone.
       </Text>
 
       <View style={styles.card}>
-        <Text style={styles.h2}>New signal direction</Text>
-        <Text style={styles.label}>TITLE</Text>
+        <Text style={styles.h2}>New direction</Text>
+        <Text style={styles.label}>MESSAGE</Text>
         <TextInput
           style={styles.input}
           value={title}
-          onChangeText={setTitle}
-          placeholder="e.g. NFP long bias"
+          onChangeText={onTitleChange}
+          placeholder="e.g. nfp buy xauusd"
           placeholderTextColor="#6B7280"
+        />
+        <Text style={styles.label}>DETAILS / EXPLANATION</Text>
+        <TextInput
+          style={[styles.input, styles.multiline]}
+          value={note}
+          onChangeText={setNote}
+          placeholder="Why this bias, levels, timing…"
+          placeholderTextColor="#6B7280"
+          multiline
+          textAlignVertical="top"
         />
         <Text style={styles.label}>DIRECTION</Text>
         <View style={styles.chips}>
@@ -119,7 +166,7 @@ export function SignalDirectionPanel() {
             );
           })}
         </View>
-        <Text style={styles.label}>SYMBOL (optional)</Text>
+        <Text style={styles.label}>SYMBOL</Text>
         <TextInput
           style={styles.input}
           value={symbol}
@@ -128,6 +175,29 @@ export function SignalDirectionPanel() {
           placeholder="XAUUSD"
           placeholderTextColor="#6B7280"
         />
+        <Text style={styles.label}>EA (YOUR CREATED ROBOTS)</Text>
+        {myEas.length === 0 ? (
+          <Text style={styles.warn}>
+            Create a robot under Manage EAs first, then pick it here.
+          </Text>
+        ) : (
+          <View style={styles.chips}>
+            {myEas.map((ea) => {
+              const on = ea.id === (activeEa?.id || '');
+              return (
+                <Pressable
+                  key={ea.id}
+                  onPress={() => setEaId(ea.id)}
+                  style={[styles.chip, on && styles.chipOn]}
+                >
+                  <Text style={[styles.chipText, on && styles.chipTextOn]}>
+                    {ea.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
         <Text style={styles.label}>STARTS AT (local ISO)</Text>
         <TextInput
           style={styles.input}
@@ -137,21 +207,13 @@ export function SignalDirectionPanel() {
           placeholderTextColor="#6B7280"
           autoCapitalize="none"
         />
-        <Text style={styles.label}>NOTE</Text>
-        <TextInput
-          style={styles.input}
-          value={note}
-          onChangeText={setNote}
-          placeholder="Optional detail"
-          placeholderTextColor="#6B7280"
-        />
         <Pressable
           style={[styles.publish, busy && { opacity: 0.6 }]}
           onPress={() => void onPublish()}
           disabled={busy}
         >
           <Text style={styles.publishText}>
-            {busy ? 'PUBLISHING…' : 'PUBLISH TO GLOBAL EVENTS'}
+            {busy ? 'PUBLISHING…' : 'PUBLISH TO CALENDAR'}
           </Text>
         </Pressable>
         {flash ? (
@@ -160,7 +222,7 @@ export function SignalDirectionPanel() {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.h2}>Upcoming events</Text>
+        <Text style={styles.h2}>Upcoming calendar signals</Text>
         {events.length === 0 ? (
           <Text style={styles.meta}>No upcoming events yet.</Text>
         ) : (
@@ -169,7 +231,8 @@ export function SignalDirectionPanel() {
               <Text style={styles.eventTitle}>{e.title}</Text>
               <Text style={styles.meta}>
                 {e.direction.toUpperCase()}
-                {e.symbol ? ` · ${e.symbol}` : ''} ·{' '}
+                {e.symbol ? ` · ${e.symbol}` : ''}
+                {e.eaName ? ` · ${e.eaName}` : ''} ·{' '}
                 {new Date(e.startsAt).toLocaleString()}
               </Text>
               {e.note ? <Text style={styles.meta}>{e.note}</Text> : null}
@@ -209,6 +272,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#0B0E14',
     fontSize: 16, // iOS Safari zooms inputs under 16px
   },
+  multiline: { minHeight: 72 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     borderWidth: 1,
@@ -237,6 +301,7 @@ const styles = StyleSheet.create({
   },
   ok: { color: '#86EFAC', fontSize: 13 },
   err: { color: '#FCA5A5', fontSize: 13 },
+  warn: { color: '#FCA5A5', fontSize: 13, lineHeight: 18 },
   meta: { color: '#9CA3AF', fontSize: 12 },
   eventRow: {
     gap: 2,
