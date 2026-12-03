@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getApiRoot } from '../../apiRoot';
 import { getSupabase } from '../../supabase/client';
+import { safeMessageFromApiBody } from '../safeErrors';
 
 const LOCAL_EVENTS_KEY = 'edges-signal-events-v1';
 const LOCAL_MIRROR_KEY = 'edges-mirror-signals-v1';
@@ -13,6 +15,8 @@ export type SignalEvent = {
   startsAt: string;
   note?: string | null;
   publishedByEmail?: string | null;
+  eaId?: string | null;
+  eaName?: string | null;
   createdAt: string;
 };
 
@@ -27,6 +31,10 @@ export type MirrorSignal = {
   note?: string | null;
   createdAt: string;
 };
+
+function apiBase() {
+  return getApiRoot();
+}
 
 function uid(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random()
@@ -48,6 +56,9 @@ function eventFromRow(r: Record<string, unknown>): SignalEvent {
       (r.published_by_email as string | null) ??
       (r.publishedByEmail as string | null) ??
       null,
+    eaId: (r.ea_id as string | null) ?? (r.eaId as string | null) ?? null,
+    eaName:
+      (r.ea_name as string | null) ?? (r.eaName as string | null) ?? null,
     createdAt: String(r.created_at ?? r.createdAt ?? new Date().toISOString()),
   };
 }
@@ -89,11 +100,47 @@ async function saveLocalEvents(events: SignalEvent[]) {
   await AsyncStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(events));
 }
 
-export async function listUpcomingSignalEvents(): Promise<SignalEvent[]> {
-  const now = Date.now();
-  const local = (await loadLocalEvents()).filter(
-    (e) => new Date(e.startsAt).getTime() >= now - 60 * 60 * 1000,
+function mergeEvents(
+  local: SignalEvent[],
+  remote: SignalEvent[],
+): SignalEvent[] {
+  const byId = new Map<string, SignalEvent>();
+  for (const e of local) byId.set(e.id, e);
+  for (const e of remote) byId.set(e.id, e);
+  return [...byId.values()].sort((a, b) =>
+    a.startsAt.localeCompare(b.startsAt),
   );
+}
+
+async function listSignalEventsSince(
+  sinceIso: string,
+  limit = 80,
+): Promise<SignalEvent[]> {
+  const sinceMs = Date.parse(sinceIso) || Date.now() - 60 * 60 * 1000;
+  const local = (await loadLocalEvents()).filter(
+    (e) => new Date(e.startsAt).getTime() >= sinceMs,
+  );
+
+  // Shared DB via service-role API first (works across devices / browsers).
+  try {
+    const res = await fetch(`${apiBase()}/api/signals/list`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ sinceIso, limit }),
+    });
+    const data = (await res.json()) as Record<string, unknown>;
+    if (res.ok && data.ok && Array.isArray(data.events)) {
+      const remote = (data.events as Record<string, unknown>[]).map(
+        eventFromRow,
+      );
+      return mergeEvents(local, remote);
+    }
+  } catch {
+    /* fall through */
+  }
 
   const sb = getSupabase();
   if (!sb) {
@@ -101,26 +148,34 @@ export async function listUpcomingSignalEvents(): Promise<SignalEvent[]> {
   }
 
   try {
-    const since = new Date(now - 60 * 60 * 1000).toISOString();
     const { data, error } = await sb
       .from('signal_events')
       .select('*')
-      .gte('starts_at', since)
+      .gte('starts_at', sinceIso)
       .order('starts_at', { ascending: true })
-      .limit(50);
+      .limit(limit);
     if (error || !data) {
       return local.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     }
     const remote = data.map((r) => eventFromRow(r as Record<string, unknown>));
-    const byId = new Map<string, SignalEvent>();
-    for (const e of local) byId.set(e.id, e);
-    for (const e of remote) byId.set(e.id, e);
-    return [...byId.values()].sort((a, b) =>
-      a.startsAt.localeCompare(b.startsAt),
-    );
+    return mergeEvents(local, remote);
   } catch {
     return local.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   }
+}
+
+/** Upcoming directions for the floating events orb (near-term window). */
+export async function listUpcomingSignalEvents(): Promise<SignalEvent[]> {
+  const sinceIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  return listSignalEventsSince(sinceIso, 50);
+}
+
+/** Month calendar feed — from the 1st of `month` (local) onward. */
+export async function listCalendarSignalEvents(
+  month: Date = new Date(),
+): Promise<SignalEvent[]> {
+  const start = new Date(month.getFullYear(), month.getMonth(), 1, 0, 0, 0, 0);
+  return listSignalEventsSince(start.toISOString(), 100);
 }
 
 export async function publishSignalEvent(input: {
@@ -130,6 +185,8 @@ export async function publishSignalEvent(input: {
   startsAt: string;
   note?: string;
   publishedByEmail?: string;
+  eaId: string;
+  eaName?: string;
 }): Promise<{ ok: boolean; event?: SignalEvent; error?: string }> {
   const event: SignalEvent = {
     id: uid('evt'),
@@ -139,17 +196,66 @@ export async function publishSignalEvent(input: {
     startsAt: input.startsAt,
     note: input.note?.trim() || null,
     publishedByEmail: input.publishedByEmail || null,
+    eaId: input.eaId,
+    eaName: input.eaName || null,
     createdAt: new Date().toISOString(),
   };
+
+  // Prefer shared service-role API so calendar clients see the signal.
+  try {
+    const res = await fetch(`${apiBase()}/api/signals/publish`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id: event.id,
+        actorEmail: input.publishedByEmail,
+        title: event.title,
+        direction: event.direction,
+        symbol: event.symbol || undefined,
+        startsAt: event.startsAt,
+        note: event.note || undefined,
+        eaId: input.eaId,
+        eaName: input.eaName,
+      }),
+    });
+    const data = (await res.json()) as Record<string, unknown>;
+    if (res.ok && data.ok && data.event) {
+      const saved = eventFromRow(data.event as Record<string, unknown>);
+      const local = await loadLocalEvents();
+      await saveLocalEvents([saved, ...local].slice(0, 100));
+      return { ok: true, event: saved };
+    }
+    if (res.status !== 404) {
+      return {
+        ok: false,
+        event,
+        error:
+          safeMessageFromApiBody(data, 'portal') ||
+          'Could not publish direction to calendar',
+      };
+    }
+  } catch {
+    /* fall through to client supabase */
+  }
 
   const local = await loadLocalEvents();
   await saveLocalEvents([event, ...local].slice(0, 100));
 
   const sb = getSupabase();
-  if (!sb) return { ok: true, event };
+  if (!sb) {
+    return {
+      ok: false,
+      event,
+      error:
+        'Could not reach signal publish service. Direction stayed on this device only.',
+    };
+  }
 
   try {
-    const { error } = await sb.from('signal_events').upsert({
+    const payload: Record<string, unknown> = {
       id: event.id,
       title: event.title,
       direction: event.direction,
@@ -158,7 +264,15 @@ export async function publishSignalEvent(input: {
       note: event.note,
       published_by_email: event.publishedByEmail,
       created_at: event.createdAt,
-    });
+      ea_id: event.eaId,
+      ea_name: event.eaName,
+    };
+    let { error } = await sb.from('signal_events').upsert(payload);
+    if (error && /ea_id|ea_name/i.test(error.message || '')) {
+      delete payload.ea_id;
+      delete payload.ea_name;
+      ({ error } = await sb.from('signal_events').upsert(payload));
+    }
     if (error) return { ok: false, event, error: error.message };
     return { ok: true, event };
   } catch (err) {
@@ -292,4 +406,48 @@ export async function isMirrorSeen(id: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Best-effort parse of headlines like `nfp buy xauusd`. */
+export function parseDirectionHeadline(raw: string): {
+  direction?: SignalEvent['direction'];
+  symbol?: string;
+} {
+  const parts = String(raw || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  let direction: SignalEvent['direction'] | undefined;
+  let symbol: string | undefined;
+  for (const p of parts) {
+    const low = p.toLowerCase();
+    if (!direction && (low === 'buy' || low === 'long')) direction = 'buy';
+    else if (!direction && (low === 'sell' || low === 'short'))
+      direction = 'sell';
+    else if (!direction && (low === 'watch' || low === 'news'))
+      direction = low as SignalEvent['direction'];
+    else if (
+      !symbol &&
+      /^[A-Za-z]{3,}[A-Za-z0-9]*$/.test(p) &&
+      !/^(nfp|cpi|fomc|ecb|fed|usd|bias|long|short)$/i.test(p)
+    ) {
+      // Prefer classic FX/metal tickers (6–8 letters) when present.
+      if (p.length >= 6 || /usd|xau|xag|btc|eth/i.test(p)) {
+        symbol = p.toUpperCase();
+      }
+    }
+  }
+  // Last token often is the symbol in `nfp buy xauusd`
+  if (!symbol && parts.length >= 2) {
+    const last = parts[parts.length - 1];
+    if (
+      /^[A-Za-z]{3,}$/.test(last) &&
+      !/^(buy|sell|watch|news|long|short|nfp|cpi|fomc|ecb|fed|bias)$/i.test(
+        last,
+      )
+    ) {
+      symbol = last.toUpperCase();
+    }
+  }
+  return { direction, symbol };
 }

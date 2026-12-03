@@ -297,13 +297,13 @@ export function GlobalEventsChip({
             >
               <Text style={styles.sheetTitle}>Upcoming events</Text>
               <Text style={styles.sheetHint}>
-                Published from Mentors Portal → Add Signal Direction
+                Published from Mentors Portal → Add Directions
               </Text>
               <ScrollView style={{ maxHeight: 320 }}>
                 {events.length === 0 ? (
                   <Text style={styles.empty}>
                     No upcoming events yet. When a mentor publishes a
-                    direction, it appears here for everyone.
+                    direction, it appears here and on the events calendar.
                   </Text>
                 ) : (
                   events.map((e) => (
@@ -312,6 +312,7 @@ export function GlobalEventsChip({
                       <Text style={styles.rowMeta}>
                         {e.direction.toUpperCase()}
                         {e.symbol ? ` · ${e.symbol}` : ''}
+                        {e.eaName ? ` · ${e.eaName}` : ''}
                       </Text>
                       <Text style={styles.rowMeta}>
                         {new Date(e.startsAt).toLocaleString()}

@@ -33,6 +33,10 @@ import { PaymentPendingScreen } from './PaymentPendingScreen';
 import { GlobalEventsChip } from './portal/GlobalEventsChip';
 import { MirrorSignalListener } from './portal/MirrorSignalListener';
 import {
+  listCalendarSignalEvents,
+  type SignalEvent,
+} from './portal/data/signalsApi';
+import {
   useAppState,
   ACCENTS,
 } from './AppState';
@@ -51,14 +55,23 @@ const BASE = {
   glass: 'rgba(8, 8, 8, 0.78)',
 };
 
-const EVENTS = [
-  { day: 3, title: 'NFP week preview', time: 'all day' },
-  { day: 7, title: 'ECB speakers', time: '09:00' },
-  { day: 12, title: 'CPI release', time: '13:30' },
-  { day: 18, title: 'FOMC minutes', time: '19:00' },
-  { day: 24, title: 'Gold volatility watch', time: 'open' },
-  { day: 28, title: 'Month-end flows', time: '16:00' },
-];
+function calendarDayOf(iso: string, month: Date): number | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  if (
+    d.getFullYear() !== month.getFullYear() ||
+    d.getMonth() !== month.getMonth()
+  ) {
+    return null;
+  }
+  return d.getDate();
+}
+
+function formatEventTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
 
 const PHONE_W = 390;
 const PHONE_H = 844;
@@ -169,7 +182,10 @@ export function EaControlScreen() {
     : null;
   const [sheet, setSheet] = useState<Sheet>('none');
   const [calMonth] = useState(() => new Date());
-  const [pickedDay, setPickedDay] = useState<number | null>(12);
+  const [pickedDay, setPickedDay] = useState<number | null>(() =>
+    new Date().getDate(),
+  );
+  const [signalEvents, setSignalEvents] = useState<SignalEvent[]>([]);
   const [brokerConnected, setBrokerConnected] = useState(false);
   const [autoEngineOpen, setAutoEngineOpen] = useState(false);
   const [mt5Token, setMt5Token] = useState<string | null>(null);
@@ -190,6 +206,25 @@ export function EaControlScreen() {
       clearInterval(iv);
     };
   }, [sheet, autoEngineOpen]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadSignals = async () => {
+      try {
+        const rows = await listCalendarSignalEvents(calMonth);
+        if (!cancelled) setSignalEvents(rows);
+      } catch {
+        if (!cancelled) setSignalEvents([]);
+      }
+    };
+    void loadSignals();
+    if (sheet === 'calendar') void loadSignals();
+    const iv = setInterval(() => void loadSignals(), 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+    };
+  }, [sheet, calMonth]);
   /** Prefer on-layout height (phone chrome / real device) over window. */
   const [layoutH, setLayoutH] = useState(windowH);
   /**
@@ -263,7 +298,21 @@ export function EaControlScreen() {
     calMonth.getMonth(),
     1,
   ).getDay();
-  const dayEvents = EVENTS.filter((e) => e.day === pickedDay);
+  const monthSignalDays = useMemo(() => {
+    const days = new Set<number>();
+    for (const e of signalEvents) {
+      const day = calendarDayOf(e.startsAt, calMonth);
+      if (day != null) days.add(day);
+    }
+    return days;
+  }, [signalEvents, calMonth]);
+
+  const dayEvents = useMemo(() => {
+    if (pickedDay == null) return [] as SignalEvent[];
+    return signalEvents.filter(
+      (e) => calendarDayOf(e.startsAt, calMonth) === pickedDay,
+    );
+  }, [signalEvents, calMonth, pickedDay]);
 
   const sheetTitle =
     sheet === 'calendar'
@@ -938,7 +987,7 @@ export function EaControlScreen() {
                   ))}
                   {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(
                     (day) => {
-                      const has = EVENTS.some((e) => e.day === day);
+                      const has = monthSignalDays.has(day);
                       const on = pickedDay === day;
                       return (
                         <Pressable
@@ -977,18 +1026,31 @@ export function EaControlScreen() {
                 <Text style={styles.sectionLabel}>
                   {pickedDay ? `day ${pickedDay}` : 'pick a day'}
                 </Text>
+                <Text style={styles.settingsHint}>
+                  Directions from Mentors Portal land here as calendar signals.
+                </Text>
                 {dayEvents.length ? (
                   dayEvents.map((e) => (
                     <View
-                      key={`${e.day}-${e.title}`}
+                      key={e.id}
                       style={[styles.eventRow, { borderColor: accent }]}
                     >
                       <Text style={styles.eventTitle}>{e.title}</Text>
-                      <Text style={styles.eventTime}>{e.time}</Text>
+                      <Text style={styles.eventTime}>
+                        {e.direction.toUpperCase()}
+                        {e.symbol ? ` · ${e.symbol}` : ''}
+                        {e.eaName ? ` · ${e.eaName}` : ''} ·{' '}
+                        {formatEventTime(e.startsAt)}
+                      </Text>
+                      {e.note ? (
+                        <Text style={styles.settingsHint}>{e.note}</Text>
+                      ) : null}
                     </View>
                   ))
                 ) : (
-                  <Text style={styles.settingsHint}>no events this day</Text>
+                  <Text style={styles.settingsHint}>
+                    no mentor directions this day
+                  </Text>
                 )}
               </ScrollView>
             ) : null}
