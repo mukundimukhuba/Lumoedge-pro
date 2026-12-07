@@ -1072,12 +1072,20 @@ export function ChartScannerScreen() {
     const onFocus = () => {
       if (dayKeyRef.current !== johannesburgDayKey()) runDailyReset();
     };
-    if (typeof window !== 'undefined') {
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      typeof window.addEventListener === 'function'
+    ) {
       window.addEventListener('focus', onFocus);
     }
     return () => {
       if (timer) clearTimeout(timer);
-      if (typeof window !== 'undefined') {
+      if (
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined' &&
+        typeof window.removeEventListener === 'function'
+      ) {
         window.removeEventListener('focus', onFocus);
       }
     };
