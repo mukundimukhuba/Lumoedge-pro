@@ -1,5 +1,9 @@
 import {
+  clearPortalVisitAuthenticated,
+  isPortalLoginEntryPath,
+  isPortalVisitAuthenticated,
   loadActiveMentorSession,
+  markPortalVisitAuthenticated,
   persistActiveMentorSession,
 } from './auth/mentorAuth';
 import {
@@ -372,6 +376,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [mentorReady, setMentorReady] = useState(false);
   const setMentor = useCallback((m: MentorSession | null) => {
     setMentorState(m);
+    if (m) markPortalVisitAuthenticated();
+    else clearPortalVisitAuthenticated();
     void persistActiveMentorSession(m);
   }, []);
 
@@ -379,8 +385,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const restored = await loadActiveMentorSession();
-        if (!cancelled && restored) setMentorState(restored);
+        const path =
+          typeof window !== 'undefined' && window.location?.pathname
+            ? window.location.pathname
+            : '';
+        // Cold load of /portal must always show Login — never restore a stale
+        // AsyncStorage/localStorage mentor session into the dashboard.
+        if (isPortalLoginEntryPath(path)) {
+          clearPortalVisitAuthenticated();
+          await persistActiveMentorSession(null);
+        } else if (isPortalVisitAuthenticated()) {
+          // Same browser tab after explicit Login: allow dashboard/pending reload.
+          const restored = await loadActiveMentorSession();
+          if (!cancelled && restored) setMentorState(restored);
+        } else {
+          // Stale persisted session without this-visit Login — ignore it.
+          await persistActiveMentorSession(null);
+        }
       } finally {
         if (!cancelled) setMentorReady(true);
       }

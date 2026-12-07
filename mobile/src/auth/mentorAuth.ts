@@ -8,6 +8,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const DEMO_SALT = 'edges-ea-demo-v1';
 const PROFILES_KEY = 'edges-mentor-profiles-v1';
 const ACTIVE_SESSION_KEY = 'edges-mentor-active-session-v1';
+/** Marks an explicit Login/Register success for this browser tab / app visit. */
+const VISIT_AUTH_KEY = 'edges-mentor-portal-visit-auth-v1';
+
+/** In-memory fallback when sessionStorage is unavailable (native cold start). */
+let memoryPortalVisitAuth = false;
 
 /** Seed mentor email (identifier only). */
 export const DEMO_MENTOR_EMAIL = 'mukundimukhuba8@gmail.com';
@@ -356,7 +361,60 @@ export function validateSignup(fields: {
 }
 
 
-/** Persist signed-in mentor so hard reloads still hit the pending gate. */
+/**
+ * True for the Mentors Portal login entry (`/portal`), not dashboard/pending.
+ * Used on cold load so the public /portal link always shows Login first.
+ */
+export function isPortalLoginEntryPath(pathname: string): boolean {
+  const path = String(pathname || '')
+    .split('?')[0]
+    .split('#')[0]
+    .replace(/\/+$/, '');
+  return path === '/portal' || path.endsWith('/portal');
+}
+
+/** Set after a successful Login / Register in this browser tab (or app visit). */
+export function markPortalVisitAuthenticated(): void {
+  memoryPortalVisitAuth = true;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(VISIT_AUTH_KEY, '1');
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Cleared on logout and on cold load of the /portal login entry. */
+export function clearPortalVisitAuthenticated(): void {
+  memoryPortalVisitAuth = false;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(VISIT_AUTH_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Whether this tab/visit already completed Login/Register.
+ * AsyncStorage alone must not unlock the dashboard — that caused
+ * https://lumoedgepro.vercel.app/portal to skip Login via a stale cookie.
+ */
+export function isPortalVisitAuthenticated(): boolean {
+  if (memoryPortalVisitAuth) return true;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      return sessionStorage.getItem(VISIT_AUTH_KEY) === '1';
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+/** Persist mentor profile for same-tab dashboard reloads after explicit Login. */
 export async function persistActiveMentorSession(
   session: MentorSession | null,
 ): Promise<void> {
