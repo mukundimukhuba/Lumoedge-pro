@@ -35,7 +35,7 @@ function run(name, fn) {
 
 // Mirror mobile/src/scan/scannerPersist.ts day helpers (no RN AsyncStorage).
 const SCANNER_TZ = 'Africa/Johannesburg';
-const DEFAULT_SCANS_PER_DAY = 12;
+const DEFAULT_SCANS_PER_DAY = 5;
 
 function johannesburgDayKey(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -178,12 +178,16 @@ run('Same JHB day does not reset', () => {
   const { didReset, state } = applyDailyReset({
     dayKey: day,
     autoOpenTrades: false,
-    scansLeft: 7,
+    scansLeft: 3,
     history: [{ id: 'x', symbol: 'EURUSD' }],
   });
   assert.strictEqual(didReset, false);
-  assert.strictEqual(state.scansLeft, 7);
+  assert.strictEqual(state.scansLeft, 3);
   assert.strictEqual(state.history.length, 1);
+});
+
+run('Daily quota is 5 scans', () => {
+  assert.strictEqual(DEFAULT_SCANS_PER_DAY, 5);
 });
 
 run('Order symbol rematch keeps .cent casing', () => {
