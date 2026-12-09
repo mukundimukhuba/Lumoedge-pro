@@ -10,16 +10,18 @@
  * Env precedence (read at call time — not module load):
  *   1. BROKER_API_URL (canonical Vercel secret)
  *   2. LUMOEDGE_MT5_URL (legacy alias only — must NOT override a newer BROKER_API_URL)
- *   3. http://142.93.68.250 (live mt5rest droplet — NOT lumoedge.com; that host 404s /api/mt5*)
+ *   3. http://167.99.144.190 (live mt5rest droplet — NOT lumoedge.com; that host 404s /api/mt5*)
  *
  * Prior bug: LUMOEDGE_MT5_URL was preferred and captured at cold-start, so a stale
  * LUMOEDGE value (e.g. hung 134.209.68.188) kept winning after BROKER_API_URL was updated.
  * Second bug: defaulting to https://lumoedge.com left scan/OrderSend dead after the
  * marketing site replaced the MT5 bridge.
+ * 2026-12-09: default moved off expired-trial host 142.93.68.250 onto a fresh
+ * mt5rest trial droplet (nyc1). Apply MTAPI UserKey on the host for a lasting license.
  */
 
 /** Live mt5rest droplet used when no BROKER_API_URL / LUMOEDGE_MT5_URL is set. */
-const DEFAULT_MT5_ROOT = 'http://142.93.68.250';
+const DEFAULT_MT5_ROOT = 'http://167.99.144.190';
 
 function normalizeMt5Base(raw) {
   return String(raw || '')
