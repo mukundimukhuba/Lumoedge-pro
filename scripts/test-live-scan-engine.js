@@ -187,13 +187,13 @@ run('scan/status.js reports mt5-live-candles', () => {
 run('mt5Live exports fetchPriceHistoryEx + droplet default', () => {
   const mt5 = require('../api/_lib/mt5Live');
   assert.strictEqual(typeof mt5.fetchPriceHistoryEx, 'function');
-  assert.strictEqual(mt5.DEFAULT_MT5_ROOT, 'http://142.93.68.250');
+  assert.strictEqual(mt5.DEFAULT_MT5_ROOT, 'http://167.99.144.190');
   // Without env, root must be the live droplet — not dead lumoedge.com.
   const prevB = process.env.BROKER_API_URL;
   const prevL = process.env.LUMOEDGE_MT5_URL;
   delete process.env.BROKER_API_URL;
   delete process.env.LUMOEDGE_MT5_URL;
-  assert.strictEqual(mt5.mt5Root(), 'http://142.93.68.250');
+  assert.strictEqual(mt5.mt5Root(), 'http://167.99.144.190');
   if (prevB == null) delete process.env.BROKER_API_URL;
   else process.env.BROKER_API_URL = prevB;
   if (prevL == null) delete process.env.LUMOEDGE_MT5_URL;
