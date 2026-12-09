@@ -97,11 +97,27 @@ export function findLocalIssuedKey<T extends { key: string }>(
 
 const CATALOG_SYNC_CHANNEL = 'edges-license-catalog-v1';
 
+/**
+ * Web-only catalog sync (custom event + BroadcastChannel + storage).
+ * React Native defines a partial `window` without DOM EventTarget APIs —
+ * calling addEventListener there fatals the release APK on launch.
+ */
+function canUseWebCatalogSync(): boolean {
+  return (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    typeof window.addEventListener === 'function' &&
+    typeof window.removeEventListener === 'function'
+  );
+}
+
 /** Notify same-origin listeners (Activate / other tabs) that the catalog changed. */
 export function broadcastCatalogUpdated() {
-  if (typeof window === 'undefined') return;
+  if (!canUseWebCatalogSync()) return;
   try {
-    window.dispatchEvent(new Event('edges-catalog-updated'));
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('edges-catalog-updated'));
+    }
   } catch {
     /* ignore */
   }
@@ -115,7 +131,7 @@ export function broadcastCatalogUpdated() {
 }
 
 export function subscribeCatalogUpdated(onUpdate: () => void): () => void {
-  if (typeof window === 'undefined') return () => undefined;
+  if (!canUseWebCatalogSync()) return () => undefined;
   const onCustom = () => onUpdate();
   const onStorage = (ev: StorageEvent) => {
     if (
