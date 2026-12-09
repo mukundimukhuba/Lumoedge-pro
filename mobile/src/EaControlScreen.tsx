@@ -175,6 +175,8 @@ export function EaControlScreen() {
     setAccent,
     activeEa,
     clearActiveEa,
+    eaAccess,
+    mentor,
   } = useAppState();
   const eaTitle = activeEa?.name?.trim() || 'edges ea control';
   const rawPictureUri = isUsablePictureUri(activeEa?.pictureUri)
@@ -211,7 +213,15 @@ export function EaControlScreen() {
     let cancelled = false;
     const loadSignals = async () => {
       try {
-        const rows = await listCalendarSignalEvents(calMonth);
+        const eaId = String(activeEa?.eaId || '').trim();
+        const viewerEmail =
+          String(eaAccess?.email || mentor?.email || '')
+            .trim()
+            .toLowerCase() || undefined;
+        const rows = await listCalendarSignalEvents(calMonth, {
+          eaIds: eaId ? [eaId] : [],
+          viewerEmail,
+        });
         if (!cancelled) setSignalEvents(rows);
       } catch {
         if (!cancelled) setSignalEvents([]);
@@ -224,7 +234,7 @@ export function EaControlScreen() {
       cancelled = true;
       clearInterval(iv);
     };
-  }, [sheet, calMonth]);
+  }, [sheet, calMonth, activeEa?.eaId, eaAccess?.email, mentor?.email]);
   /** Prefer on-layout height (phone chrome / real device) over window. */
   const [layoutH, setLayoutH] = useState(windowH);
   /**
