@@ -35,10 +35,12 @@ module.exports = async function handler(req, res) {
   try {
     body = await readJsonBody(req);
   } catch {
+    // Soft — malformed body must not look like a revoke to the poller.
     return json(res, 400, {
       ok: false,
       error: 'Invalid JSON body',
-      access: false,
+      code: 'invalid_request',
+      access: true,
     });
   }
 
