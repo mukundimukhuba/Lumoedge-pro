@@ -291,8 +291,11 @@ type AppStateValue = {
   licenseDeviceNotice: string | null;
   clearLicenseDeviceNotice: () => void;
   /** Super-admin reclaim: clear device_id so client can activate elsewhere. */
-  clearLicenseDeviceBind: (keyId: string) => Promise<
-    | { ok: true }
+  clearLicenseDeviceBind: (input: {
+    keyId?: string;
+    assigneeEmail?: string;
+  }) => Promise<
+    | { ok: true; clearedCount?: number }
     | { ok: false; error: string }
   >;
   clientSubscription: SubscriptionRow | null;
@@ -1364,7 +1367,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   };
 
   const clearLicenseDeviceBind: AppStateValue['clearLicenseDeviceBind'] =
-    async (keyId) => {
+    async (input) => {
       const actor = normalizeMentorEmail(mentor?.email);
       if (!actor || !isSuperAdminEmail(actor)) {
         return {
@@ -1372,10 +1375,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           error: 'Only the super admin can clear a device bind',
         };
       }
-      const id = String(keyId || '').trim();
-      if (!id) return { ok: false, error: 'Missing license key id.' };
+      const id = String(input?.keyId || '').trim();
+      const assigneeEmail = String(input?.assigneeEmail || '')
+        .trim()
+        .toLowerCase();
+      if (!id && !assigneeEmail) {
+        return { ok: false, error: 'Missing license key id or client email.' };
+      }
       const remote = await clearLicenseDeviceRemote({
-        keyId: id,
+        ...(id ? { keyId: id } : {}),
+        ...(assigneeEmail ? { assigneeEmail } : {}),
         actorEmail: actor,
       });
       if (!remote.ok) {
@@ -1384,12 +1393,29 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           error: remote.error || 'Could not clear device bind',
         };
       }
-      const nextKeys = keysRef.current.map((k) =>
-        k.id === id ? { ...k, deviceId: null } : k,
+      const clearedIds = new Set(
+        (remote.keyIds && remote.keyIds.length
+          ? remote.keyIds
+          : remote.keyId
+            ? [remote.keyId]
+            : id
+              ? [id]
+              : []
+        ).map(String),
       );
+      const emailNorm = remote.assigneeEmail || assigneeEmail;
+      const nextKeys = keysRef.current.map((k) => {
+        const matchId = clearedIds.has(k.id);
+        const matchEmail =
+          Boolean(emailNorm) &&
+          String(k.assigneeEmail || '')
+            .trim()
+            .toLowerCase() === emailNorm;
+        return matchId || matchEmail ? { ...k, deviceId: null } : k;
+      });
       applyCatalog(easRef.current, nextKeys);
       await saveLicenseCatalog(easRef.current, nextKeys, { skipRemote: true });
-      return { ok: true };
+      return { ok: true, clearedCount: remote.clearedCount };
     };
 
   const deleteLicenseKey: AppStateValue['deleteLicenseKey'] = async (
