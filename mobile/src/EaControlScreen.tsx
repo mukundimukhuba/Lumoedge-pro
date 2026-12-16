@@ -36,6 +36,7 @@ import {
   listCalendarSignalEvents,
   type SignalEvent,
 } from './portal/data/signalsApi';
+import { EconomicCalendarPanel } from './calendar/EconomicCalendarPanel';
 import {
   useAppState,
   ACCENTS,
@@ -54,24 +55,6 @@ const BASE = {
   muted: '#9A9A9A',
   glass: 'rgba(8, 8, 8, 0.78)',
 };
-
-function calendarDayOf(iso: string, month: Date): number | null {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  if (
-    d.getFullYear() !== month.getFullYear() ||
-    d.getMonth() !== month.getMonth()
-  ) {
-    return null;
-  }
-  return d.getDate();
-}
-
-function formatEventTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
 
 const PHONE_W = 390;
 const PHONE_H = 844;
@@ -283,36 +266,6 @@ export function EaControlScreen() {
     : status === 'removed'
       ? BASE.muted
       : accent;
-
-  const monthLabel = calMonth.toLocaleString('en', {
-    month: 'long',
-    year: 'numeric',
-  });
-  const daysInMonth = new Date(
-    calMonth.getFullYear(),
-    calMonth.getMonth() + 1,
-    0,
-  ).getDate();
-  const startPad = new Date(
-    calMonth.getFullYear(),
-    calMonth.getMonth(),
-    1,
-  ).getDay();
-  const monthSignalDays = useMemo(() => {
-    const days = new Set<number>();
-    for (const e of signalEvents) {
-      const day = calendarDayOf(e.startsAt, calMonth);
-      if (day != null) days.add(day);
-    }
-    return days;
-  }, [signalEvents, calMonth]);
-
-  const dayEvents = useMemo(() => {
-    if (pickedDay == null) return [] as SignalEvent[];
-    return signalEvents.filter(
-      (e) => calendarDayOf(e.startsAt, calMonth) === pickedDay,
-    );
-  }, [signalEvents, calMonth, pickedDay]);
 
   const sheetTitle =
     sheet === 'calendar'
@@ -889,7 +842,7 @@ export function EaControlScreen() {
                   accent={accent}
                   icon="calendar-outline"
                   title="events calendar"
-                  subtitle="economic / session events"
+                  subtitle="economic releases + lumoedge pro signals"
                   onPress={() => setSheet('calendar')}
                 />
 
@@ -973,85 +926,13 @@ export function EaControlScreen() {
 
             {sheet === 'calendar' ? (
               <ScrollView contentContainerStyle={styles.toolBody}>
-                <Text style={styles.monthLabel}>{monthLabel}</Text>
-                <View style={styles.weekHeader}>
-                  {['s', 'm', 't', 'w', 't', 'f', 's'].map((d, i) => (
-                    <Text key={`${d}-${i}`} style={styles.weekDay}>
-                      {d}
-                    </Text>
-                  ))}
-                </View>
-                <View style={styles.calGrid}>
-                  {Array.from({ length: startPad }).map((_, i) => (
-                    <View key={`pad-${i}`} style={styles.calCell} />
-                  ))}
-                  {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(
-                    (day) => {
-                      const has = monthSignalDays.has(day);
-                      const on = pickedDay === day;
-                      return (
-                        <Pressable
-                          key={day}
-                          onPress={() => setPickedDay(day)}
-                          style={[
-                            styles.calCell,
-                            styles.calDay,
-                            on && {
-                              borderColor: accent,
-                              backgroundColor: hexToRgba(accent, 0.25),
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.calDayText,
-                              on && { color: BASE.white, fontWeight: '700' },
-                            ]}
-                          >
-                            {day}
-                          </Text>
-                          {has ? (
-                            <View
-                              style={[
-                                styles.calDot,
-                                { backgroundColor: accent },
-                              ]}
-                            />
-                          ) : null}
-                        </Pressable>
-                      );
-                    },
-                  )}
-                </View>
-                <Text style={styles.sectionLabel}>
-                  {pickedDay ? `day ${pickedDay}` : 'pick a day'}
-                </Text>
-                <Text style={styles.settingsHint}>
-                  Directions from Mentors Portal land here as calendar signals.
-                </Text>
-                {dayEvents.length ? (
-                  dayEvents.map((e) => (
-                    <View
-                      key={e.id}
-                      style={[styles.eventRow, { borderColor: accent }]}
-                    >
-                      <Text style={styles.eventTitle}>{e.title}</Text>
-                      <Text style={styles.eventTime}>
-                        {e.direction.toUpperCase()}
-                        {e.symbol ? ` · ${e.symbol}` : ''}
-                        {e.eaName ? ` · ${e.eaName}` : ''} ·{' '}
-                        {formatEventTime(e.startsAt)}
-                      </Text>
-                      {e.note ? (
-                        <Text style={styles.settingsHint}>{e.note}</Text>
-                      ) : null}
-                    </View>
-                  ))
-                ) : (
-                  <Text style={styles.settingsHint}>
-                    no mentor directions this day
-                  </Text>
-                )}
+                <EconomicCalendarPanel
+                  accent={accent}
+                  calMonth={calMonth}
+                  pickedDay={pickedDay}
+                  setPickedDay={setPickedDay}
+                  mentorEvents={signalEvents}
+                />
               </ScrollView>
             ) : null}
           </Glass>
