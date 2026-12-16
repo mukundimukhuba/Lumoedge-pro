@@ -1481,7 +1481,7 @@ export function ChartScannerScreen() {
     if (scansLeft <= 0) {
       setStage3('error');
       setDetectError(
-        'No scans left today. Resets at 00:00 Africa/Johannesburg.',
+        'You have reached the limit — wait for the next day.',
       );
       return;
     }
