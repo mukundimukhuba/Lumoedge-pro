@@ -72,9 +72,6 @@
       ]
     ],
     "scheme": "edges-ea",
-    "experiments": {
-      "baseUrl": ""
-    },
     "extra": {
       "publicWebPath": "/ea-control"
     }
