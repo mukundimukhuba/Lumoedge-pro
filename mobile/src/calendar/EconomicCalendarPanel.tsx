@@ -230,12 +230,13 @@ function EventCard({
           </Text>
         </View>
       </View>
-      {(event.forecast || event.previous) && !event.signal ? (
+      {(event.forecast || event.previous || event.actual) && !showSignal ? (
         <Text style={styles.figures}>
           {event.previous ? `Prev ${event.previous}` : ''}
           {event.previous && event.forecast ? ' · ' : ''}
           {event.forecast ? `Fcst ${event.forecast}` : ''}
-          {event.actual ? ` · Act ${event.actual}` : ''}
+          {(event.previous || event.forecast) && event.actual ? ' · ' : ''}
+          {event.actual ? `Act ${event.actual}` : ''}
         </Text>
       ) : null}
       {showSignal && event.signal ? (
@@ -368,20 +369,13 @@ export function EconomicCalendarPanel({
     );
   }, [mentorEvents, calMonth, pickedDay]);
 
-  const signalEvents = useMemo(
-    () =>
-      filtered.filter(
-        (e) =>
-          e.signal &&
-          (e.status === 'PRE-EVENT SIGNAL' ||
-            e.status === 'UPDATED SIGNAL' ||
-            (e.status === 'UPCOMING' && e.signal)),
-      ),
+  const signalCount = useMemo(
+    () => filtered.filter((e) => e.signal != null).length,
     [filtered],
   );
 
   return (
-    <Animated.View style={{ gap: 12, opacity: fade }}>
+    <Animated.View style={styles.panel}>
       <Text style={styles.monthLabel}>{monthLabel}</Text>
       <Text style={styles.settingsHint}>
         Live economic releases (SAST) + Lumoedge Pro XAUUSD pre-event bias.
@@ -521,22 +515,15 @@ export function EconomicCalendarPanel({
           ) : null}
         </>
       ) : (
-        <>
-          {signalEvents.length ? (
-            <>
-              <Text style={styles.sectionLabel}>lumoedge pro signals</Text>
-              {signalEvents.map((e) => (
-                <SignalCard key={`sig-${e.id}`} event={e} accent={accent} />
-              ))}
-            </>
-          ) : null}
-
+        <Animated.View style={{ gap: 12, opacity: fade }}>
           <Text style={styles.sectionLabel}>
             {filter === 'upcoming'
               ? 'upcoming releases'
               : filter === 'high'
                 ? 'high impact'
                 : 'all releases'}
+            {filtered.length ? ` · ${filtered.length}` : ''}
+            {signalCount ? ` · ${signalCount} signals` : ''}
           </Text>
 
           {filtered.length ? (
@@ -545,7 +532,7 @@ export function EconomicCalendarPanel({
                 key={e.id}
                 event={e}
                 accent={accent}
-                showSignal={false}
+                showSignal={Boolean(e.signal)}
               />
             ))
           ) : (
@@ -553,13 +540,14 @@ export function EconomicCalendarPanel({
               no matching events in this window
             </Text>
           )}
-        </>
+        </Animated.View>
       )}
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  panel: { gap: 12, paddingBottom: 28 },
   monthLabel: {
     color: BASE.white,
     fontSize: 16,

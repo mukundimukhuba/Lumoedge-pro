@@ -925,7 +925,13 @@ export function EaControlScreen() {
             ) : null}
 
             {sheet === 'calendar' ? (
-              <ScrollView contentContainerStyle={styles.toolBody}>
+              <ScrollView
+                style={styles.calendarScroll}
+                contentContainerStyle={styles.toolBody}
+                keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
+                showsVerticalScrollIndicator
+              >
                 <EconomicCalendarPanel
                   accent={accent}
                   calMonth={calMonth}
@@ -1421,8 +1427,13 @@ const styles = StyleSheet.create({
     padding: 14,
     overflow: 'hidden',
   },
-  sheet: { borderRadius: 28, maxHeight: '82%', zIndex: 2 },
-  sheetBody: { padding: 16, gap: 12 },
+  sheet: {
+    borderRadius: 28,
+    maxHeight: '82%',
+    zIndex: 2,
+    overflow: 'hidden',
+  },
+  sheetBody: { padding: 16, gap: 12, minHeight: 0 },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1454,6 +1465,8 @@ const styles = StyleSheet.create({
     textTransform: 'lowercase',
   },
   settingsScroll: { maxHeight: 480 },
+  /** Bound height so the calendar list scrolls inside the sheet (Lumo Edge pattern). */
+  calendarScroll: { maxHeight: 520, minHeight: 0 },
   settingsBody: { gap: 10, paddingBottom: 8 },
   settingsLine: { color: BASE.muted, fontSize: 13 },
   settingsHint: { color: BASE.muted, fontSize: 12, lineHeight: 16 },
