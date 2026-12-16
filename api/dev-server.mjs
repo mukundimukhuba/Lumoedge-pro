@@ -20,6 +20,11 @@ const symbolsHandler = require(path.join(__dirname, 'brokers', 'symbols.js'));
 const scanHandler = require(path.join(__dirname, 'scan', 'index.js'));
 const scanStatusHandler = require(path.join(__dirname, 'scan', 'status.js'));
 const scanAutoHandler = require(path.join(__dirname, 'scan', 'auto.js'));
+const calendarEventsHandler = require(path.join(
+  __dirname,
+  'calendar',
+  'events.js',
+));
 
 const PORT = Number(process.env.BROKERS_DEV_PORT || 8787);
 
@@ -104,6 +109,14 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/scan/auto' || url.pathname === '/scan/auto') {
       req.url = '/api/scan/auto';
       await scanAutoHandler(req, fakeRes);
+      return;
+    }
+    if (
+      url.pathname === '/api/calendar/events' ||
+      url.pathname === '/calendar/events'
+    ) {
+      req.url = `/api/calendar/events${url.search}`;
+      await calendarEventsHandler(req, fakeRes);
       return;
     }
     if (url.pathname === '/health') {

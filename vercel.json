@@ -11,7 +11,8 @@
     "api/brokers/symbols.js": { "maxDuration": 30 },
     "api/scan/index.js": { "maxDuration": 60 },
     "api/scan/status.js": { "maxDuration": 15 },
-    "api/scan/auto.js": { "maxDuration": 60 }
+    "api/scan/auto.js": { "maxDuration": 60 },
+    "api/calendar/events.js": { "maxDuration": 30 }
   },
   "rewrites": [
     { "source": "/portal", "destination": "/portal/index.html" },
