@@ -316,7 +316,9 @@ export type ClearDeviceBindResult = {
   error?: string;
   code?: string;
   cleared?: boolean;
+  clearedCount?: number;
   keyId?: string;
+  keyIds?: string[];
   assigneeEmail?: string | null;
   configured?: boolean;
 };
@@ -434,15 +436,21 @@ export async function validateLicenseRemote(input: {
 
 /** Super-admin reclaim: clear device bind so client can activate on a new phone. */
 export async function clearLicenseDeviceRemote(input: {
-  keyId: string;
+  keyId?: string;
+  assigneeEmail?: string;
   actorEmail: string;
 }): Promise<ClearDeviceBindResult> {
   try {
+    const keyId = String(input.keyId || '').trim();
+    const assigneeEmail = String(input.assigneeEmail || '')
+      .trim()
+      .toLowerCase();
     const res = await fetch(`${apiBase()}/api/licenses/clear-device`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
-        keyId: input.keyId,
+        ...(keyId ? { keyId } : {}),
+        ...(assigneeEmail ? { assigneeEmail } : {}),
         actorEmail: String(input.actorEmail || '')
           .trim()
           .toLowerCase(),
@@ -457,13 +465,23 @@ export async function clearLicenseDeviceRemote(input: {
         configured: data.configured !== false,
       };
     }
+    const keyIds = Array.isArray(data.keyIds)
+      ? data.keyIds.map((v) => String(v))
+      : data.keyId
+        ? [String(data.keyId)]
+        : [];
     return {
       ok: true,
       cleared: true,
-      keyId: data.keyId ? String(data.keyId) : input.keyId,
+      clearedCount:
+        typeof data.clearedCount === 'number'
+          ? data.clearedCount
+          : keyIds.length,
+      keyId: data.keyId ? String(data.keyId) : keyIds[0] || keyId || undefined,
+      keyIds,
       assigneeEmail: data.assigneeEmail
         ? String(data.assigneeEmail)
-        : null,
+        : assigneeEmail || null,
       configured: true,
     };
   } catch (err) {
