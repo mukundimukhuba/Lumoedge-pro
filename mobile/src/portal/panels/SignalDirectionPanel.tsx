@@ -48,6 +48,7 @@ export function SignalDirectionPanel() {
     () => scopeCatalogForMentor(eas, [], mentor?.email).eas,
     [eas, mentor?.email],
   );
+  const isSa = isSuperAdminEmail(mentor?.email);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [direction, setDirection] = useState<SignalEvent['direction']>('buy');
@@ -66,8 +67,14 @@ export function SignalDirectionPanel() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    setEvents(await listUpcomingSignalEvents());
-  }, []);
+    setEvents(
+      await listUpcomingSignalEvents({
+        eaIds: myEas.map((e) => e.id),
+        viewerEmail: mentor?.email || undefined,
+        includeAll: isSa,
+      }),
+    );
+  }, [myEas, mentor?.email, isSa]);
 
   useEffect(() => {
     void load();
@@ -170,10 +177,14 @@ export function SignalDirectionPanel() {
         setFlashErr(false);
         setFlash(
           editingId
-            ? `Updated · students see it on the Upcoming events orb.`
+            ? `Updated · linked students see it on the Upcoming events orb.`
             : `Published · ${
                 resolvedEaName ? resolvedEaName + ' · ' : ''
-              }students see it on the Upcoming events orb (no calendar required).`,
+              }${
+                resolvedEaId
+                  ? 'students with that EA see it on Upcoming events.'
+                  : 'broadcast to Upcoming events (no EA filter).'
+              }`,
         );
         resetForm();
         await load();
@@ -225,9 +236,10 @@ export function SignalDirectionPanel() {
     <View style={styles.wrap}>
       <Text style={styles.hint}>
         Write a direction (e.g. nfp buy xauusd), add details, optionally pick
-        one of your EAs, then publish — it appears in the home Upcoming events
-        popup for everyone (no full calendar needed). Approved mentors can
-        publish; edit or delete your own signals below.
+        one of your EAs, then publish — EA-tagged directions only appear in
+        Upcoming events for students who have that EA. Leave EA empty to
+        broadcast. Approved mentors can publish; edit or delete your own
+        signals below.
       </Text>
 
       <View style={styles.card}>
@@ -383,7 +395,7 @@ export function SignalDirectionPanel() {
       <View style={styles.card}>
         <Text style={styles.h2}>Upcoming calendar signals</Text>
         <Text style={styles.meta}>
-          Same list students see in the home Upcoming events popup.
+          Your EAs’ directions (scoped like the student Upcoming events popup).
         </Text>
         {events.length === 0 ? (
           <Text style={styles.meta}>No upcoming events yet.</Text>

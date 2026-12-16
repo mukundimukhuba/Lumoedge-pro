@@ -112,14 +112,51 @@ function mergeEvents(
   );
 }
 
+export type ListSignalEventsOpts = {
+  /** EAs the signed-in user owns / activated — required to see EA-tagged directions. */
+  eaIds?: string[] | null;
+  /** Client or mentor email — server also resolves assigned licenses + owned EAs. */
+  viewerEmail?: string | null;
+  /** Super Admin portal only — unscoped feed for oversight. */
+  includeAll?: boolean;
+};
+
+/** Keep unscoped broadcasts; EA-tagged rows only when viewer has that EA. */
+export function filterSignalEventsByEaAccess(
+  events: SignalEvent[],
+  opts: ListSignalEventsOpts = {},
+): SignalEvent[] {
+  if (opts.includeAll) return events;
+  const allowed = new Set(
+    (opts.eaIds || []).map((id) => String(id || '').trim()).filter(Boolean),
+  );
+  return events.filter((e) => {
+    const eaId = String(e.eaId || '').trim();
+    if (!eaId) return true;
+    return allowed.has(eaId);
+  });
+}
+
 async function listSignalEventsSince(
   sinceIso: string,
   limit = 80,
+  opts: ListSignalEventsOpts = {},
 ): Promise<SignalEvent[]> {
   const sinceMs = Date.parse(sinceIso) || Date.now() - 60 * 60 * 1000;
-  const local = (await loadLocalEvents()).filter(
+  const eaIds = (opts.eaIds || [])
+    .map((id) => String(id || '').trim())
+    .filter(Boolean);
+  const viewerEmail = String(opts.viewerEmail || '')
+    .trim()
+    .toLowerCase();
+  const includeAll = Boolean(opts.includeAll);
+  const localRaw = (await loadLocalEvents()).filter(
     (e) => new Date(e.startsAt).getTime() >= sinceMs,
   );
+  const local = filterSignalEventsByEaAccess(localRaw, {
+    eaIds,
+    includeAll,
+  });
 
   // Shared DB via service-role API first (works across devices / browsers).
   try {
@@ -129,14 +166,24 @@ async function listSignalEventsSince(
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ sinceIso, limit }),
+      body: JSON.stringify({
+        sinceIso,
+        limit,
+        eaIds,
+        viewerEmail: viewerEmail || undefined,
+        includeAll: includeAll || undefined,
+      }),
     });
     const data = (await res.json()) as Record<string, unknown>;
     if (res.ok && data.ok && Array.isArray(data.events)) {
       const remote = (data.events as Record<string, unknown>[]).map(
         eventFromRow,
       );
-      return mergeEvents(local, remote);
+      // API already scopes; re-filter so stale clients / local merge stay safe.
+      return mergeEvents(
+        local,
+        filterSignalEventsByEaAccess(remote, { eaIds, includeAll }),
+      );
     }
   } catch {
     /* fall through */
@@ -153,11 +200,14 @@ async function listSignalEventsSince(
       .select('*')
       .gte('starts_at', sinceIso)
       .order('starts_at', { ascending: true })
-      .limit(limit);
+      .limit(Math.min(200, limit * 4));
     if (error || !data) {
       return local.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     }
-    const remote = data.map((r) => eventFromRow(r as Record<string, unknown>));
+    const remote = filterSignalEventsByEaAccess(
+      data.map((r) => eventFromRow(r as Record<string, unknown>)),
+      { eaIds, includeAll },
+    ).slice(0, limit);
     return mergeEvents(local, remote);
   } catch {
     return local.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
@@ -172,16 +222,19 @@ export function upcomingSinceIsoDefault(): string {
 }
 
 /** Upcoming directions for the floating events orb (today + future). */
-export async function listUpcomingSignalEvents(): Promise<SignalEvent[]> {
-  return listSignalEventsSince(upcomingSinceIsoDefault(), 50);
+export async function listUpcomingSignalEvents(
+  opts: ListSignalEventsOpts = {},
+): Promise<SignalEvent[]> {
+  return listSignalEventsSince(upcomingSinceIsoDefault(), 50, opts);
 }
 
 /** Month calendar feed — from the 1st of `month` (local) onward. */
 export async function listCalendarSignalEvents(
   month: Date = new Date(),
+  opts: ListSignalEventsOpts = {},
 ): Promise<SignalEvent[]> {
   const start = new Date(month.getFullYear(), month.getMonth(), 1, 0, 0, 0, 0);
-  return listSignalEventsSince(start.toISOString(), 100);
+  return listSignalEventsSince(start.toISOString(), 100, opts);
 }
 
 export async function publishSignalEvent(input: {
