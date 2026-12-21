@@ -134,6 +134,97 @@ function mapSignalEvent(row) {
   };
 }
 
+/**
+ * Normalize eaIds from body/query (array, CSV, or single id).
+ * @returns {string[]}
+ */
+function parseEaIds(raw) {
+  if (raw == null) return [];
+  const parts = Array.isArray(raw)
+    ? raw
+    : String(raw)
+        .split(/[,|\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const p of parts) {
+    const id = String(p || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Resolve EA ids the viewer is allowed to see directions for:
+ * - managed_eas they own (mentors)
+ * - license_keys assigned to their email (clients)
+ * - plus any explicitly passed eaIds (active session)
+ */
+async function resolveViewerEaIds({ viewerEmail, eaIds }) {
+  const allowed = new Set(parseEaIds(eaIds));
+  const email = normalizeEmail(viewerEmail);
+  if (!email) {
+    return [...allowed];
+  }
+
+  try {
+    const owned = await sbFetch(
+      `/rest/v1/managed_eas?owner_email=eq.${encodeURIComponent(email)}&select=id`,
+    );
+    if (owned.ok && Array.isArray(owned.json)) {
+      for (const row of owned.json) {
+        const id = String(row.id || '').trim();
+        if (id) allowed.add(id);
+      }
+    }
+  } catch {
+    /* best-effort */
+  }
+
+  try {
+    const keys = await sbFetch(
+      `/rest/v1/license_keys?assignee_email=eq.${encodeURIComponent(email)}&select=ea_id`,
+    );
+    if (keys.ok && Array.isArray(keys.json)) {
+      for (const row of keys.json) {
+        const id = String(row.ea_id || row.eaId || '').trim();
+        if (id) allowed.add(id);
+      }
+    }
+  } catch {
+    /* best-effort */
+  }
+
+  return [...allowed];
+}
+
+/**
+ * EA-scoped directions: rows with ea_id only visible to viewers who have
+ * that EA. Rows with no ea_id stay broadcast (assistant / unscoped).
+ *
+ * @param {Array<Record<string, unknown>>} rows raw or mapped rows
+ * @param {{ eaIds?: string[], includeAll?: boolean }} opts
+ */
+function filterSignalEventsByEaAccess(rows, opts = {}) {
+  if (!Array.isArray(rows)) return [];
+  if (opts.includeAll) return rows;
+  const allowed = new Set(parseEaIds(opts.eaIds));
+  return rows.filter((row) => {
+    const eaId = String(
+      row.ea_id != null
+        ? row.ea_id
+        : row.eaId != null
+          ? row.eaId
+          : '',
+    ).trim();
+    if (!eaId) return true; // unscoped broadcast
+    return allowed.has(eaId);
+  });
+}
+
 module.exports = {
   loadMentor,
   assertCanManageSignals,
@@ -142,4 +233,7 @@ module.exports = {
   canEditSignalRow,
   upcomingSinceIsoDefault,
   mapSignalEvent,
+  parseEaIds,
+  resolveViewerEaIds,
+  filterSignalEventsByEaAccess,
 };
