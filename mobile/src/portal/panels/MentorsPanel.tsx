@@ -22,6 +22,40 @@ const AMBER = '#F59E0B';
 const BLUE = '#3B82F6';
 const GRAY = '#4B5563';
 
+function digitsOnly(value: string) {
+  return String(value || '').replace(/\D/g, '');
+}
+
+/** Case-insensitive substring across name, email, phone, role, and status. */
+function mentorMatches(row: MentorProfileRow, query: string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const haystacks = [
+    row.mentorName,
+    row.name,
+    row.email,
+    row.contact,
+    row.role,
+    row.status,
+  ];
+  if (
+    haystacks.some((v) =>
+      String(v || '')
+        .trim()
+        .toLowerCase()
+        .includes(q),
+    )
+  ) {
+    return true;
+  }
+  // Phone digits: "082 123" still matches "+27 82 123 4567".
+  const qDigits = digitsOnly(q);
+  if (qDigits.length >= 2) {
+    return digitsOnly(row.contact).includes(qDigits);
+  }
+  return false;
+}
+
 export function MentorsPanel() {
   const { mentor } = useAppState();
   const actorEmail = mentor?.email || '';
@@ -30,6 +64,7 @@ export function MentorsPanel() {
   const [allotDraft, setAllotDraft] = useState<Record<string, string>>({});
   const [busyEmail, setBusyEmail] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'pending'>('pending');
+  const [query, setQuery] = useState('');
 
   const load = useCallback(async () => {
     if (!isSuperAdminEmail(actorEmail)) {
@@ -57,12 +92,19 @@ export function MentorsPanel() {
     void load();
   }, [load]);
 
-  const visible = useMemo(() => {
+  const searching = Boolean(query.trim());
+
+  const tabRows = useMemo(() => {
     if (filter === 'pending') {
       return rows.filter((r) => r.status === 'pending');
     }
     return rows;
   }, [rows, filter]);
+
+  const visible = useMemo(() => {
+    if (!searching) return tabRows;
+    return tabRows.filter((r) => mentorMatches(r, query));
+  }, [tabRows, query, searching]);
 
   if (!isSuperAdminEmail(actorEmail)) {
     return (
@@ -137,10 +179,30 @@ export function MentorsPanel() {
         Pending for a fresh review.
       </Text>
 
+      {/* Always visible on Pending / All — filter the current tab as they type. */}
+      <TextInput
+        style={styles.search}
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search by name, email, or phone…"
+        placeholderTextColor="#6B7280"
+        autoCapitalize="none"
+        autoCorrect={false}
+        accessibilityLabel="Search mentors by name, email, or phone"
+      />
+      {searching ? (
+        <Text style={styles.searchMeta}>
+          {visible.length} match{visible.length === 1 ? '' : 'es'} in{' '}
+          {filter === 'pending' ? 'Pending' : 'All'}
+        </Text>
+      ) : null}
+
       <View style={styles.filterRow}>
         <Pressable
           style={[styles.filterBtn, filter === 'pending' && styles.filterOn]}
           onPress={() => setFilter('pending')}
+          accessibilityRole="button"
+          accessibilityLabel="Pending mentors"
         >
           <Text style={styles.filterText}>
             Pending ({rows.filter((r) => r.status === 'pending').length})
@@ -149,6 +211,8 @@ export function MentorsPanel() {
         <Pressable
           style={[styles.filterBtn, filter === 'all' && styles.filterOn]}
           onPress={() => setFilter('all')}
+          accessibilityRole="button"
+          accessibilityLabel="All mentors"
         >
           <Text style={styles.filterText}>All ({rows.length})</Text>
         </Pressable>
@@ -159,9 +223,11 @@ export function MentorsPanel() {
       {visible.length === 0 ? (
         <View style={styles.card}>
           <Text style={styles.empty}>
-            {filter === 'pending'
-              ? 'No pending mentor signups.'
-              : 'No mentor signups yet.'}
+            {searching
+              ? `No mentors match “${query.trim()}”.`
+              : filter === 'pending'
+                ? 'No pending mentor signups.'
+                : 'No mentor signups yet.'}
           </Text>
         </View>
       ) : (
@@ -285,7 +351,19 @@ const styles = StyleSheet.create({
   wrap: { gap: 12, marginTop: 8 },
   hint: { color: '#9CA3AF', fontSize: 12, lineHeight: 17 },
   msg: { color: '#86EFAC', fontSize: 13 },
-  filterRow: { flexDirection: 'row', gap: 8 },
+  search: {
+    borderWidth: 1,
+    borderColor: '#374151',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#fff',
+    backgroundColor: '#0B0E14',
+    fontSize: 16, // iOS Safari zooms inputs under 16px
+    width: '100%',
+  },
+  searchMeta: { color: '#9CA3AF', fontSize: 12 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   filterBtn: {
     paddingVertical: 8,
     paddingHorizontal: 12,
