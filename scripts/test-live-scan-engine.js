@@ -211,9 +211,7 @@ run('client Chart Scanner posts OCR symbol', () => {
   assert.ok(scanner.includes("title: 'No trade'"));
   // Skip path must never paint SIGNAL DETECTED (false Signal ready bug).
   assert.ok(
-    /norm\.skip && !norm\.direction[\s\S]*?setRadarStatus\('NO SIGNAL'\)/.test(
-      scanner,
-    ),
+    /norm\.skip[\s\S]*?setRadarStatus\('NO SIGNAL'\)/.test(scanner),
   );
   const api = fs.readFileSync(
     path.join(__dirname, '../mobile/src/scan/api.ts'),

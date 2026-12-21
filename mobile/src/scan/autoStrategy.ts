@@ -167,17 +167,6 @@ export function evaluateLiveCandles(
   }
 
   const accuracy = accuracyFromStrength(strength);
-  if (accuracy < AUTO_TRADE_MIN_ACCURACY) {
-    return {
-      trade: false,
-      skip: true,
-      reason: SKIP_REASON.WEAK_MOVE,
-      sessionBias: session,
-      bounceAgainstTrend: false,
-      accuracy,
-    };
-  }
-
   const side: Side = session === 'bull' ? 'buy' : 'sell';
   const last = candles[candles.length - 1];
   const entry = last.close;
@@ -190,6 +179,21 @@ export function evaluateLiveCandles(
       ? Math.min(swingLow, entry) * 0.999
       : Math.max(swingHigh, entry) * 1.001;
   const ladder = buildTpLadder(entry, stopLoss, side, 3);
+
+  if (accuracy < AUTO_TRADE_MIN_ACCURACY) {
+    return {
+      trade: false,
+      skip: true,
+      reason: SKIP_REASON.WEAK_MOVE,
+      side,
+      sessionBias: session,
+      bounceAgainstTrend: false,
+      entry: Number(formatPrice(entry)),
+      stopLoss: Number(formatPrice(stopLoss, entry)),
+      takeProfits: ladder.tps,
+      accuracy,
+    };
+  }
 
   return {
     trade: true,

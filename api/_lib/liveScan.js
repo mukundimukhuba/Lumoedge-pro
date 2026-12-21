@@ -6,6 +6,7 @@
 
 const {
   AUTO_TRADE_MIN_ACCURACY,
+  CONTINUATION_MIN_ACCURACY,
   SKIP_REASON,
   applyConservativeGate,
   autoScanSymbolCandidates,
@@ -14,9 +15,11 @@ const {
 const { evaluateLiveCandles } = require('./liveCandles');
 const {
   fetchPriceHistoryEx,
+  fetchSymbolTradeSpec,
   probeBridgeHealth,
   preserveBrokerSymbol,
 } = require('./mt5Live');
+const { roundScanLevels } = require('./orderStops');
 
 /** TF priority matching mobile Auto Trade Engine: M15 → H1 → M5 → M1 */
 const AUTO_TIMEFRAMES = [
@@ -46,6 +49,32 @@ function timeframeOrder(preferred) {
   return [first, ...AUTO_TIMEFRAMES.filter((t) => t.label !== pref)];
 }
 
+async function roundSignalToBroker(id, symbol, signal) {
+  if (!signal || signal.entryPrice == null || signal.stopLoss == null) {
+    return signal;
+  }
+  try {
+    const spec = await fetchSymbolTradeSpec(id, symbol, signal.entryPrice);
+    const rounded = roundScanLevels({
+      entry: signal.entryPrice,
+      stopLoss: signal.stopLoss,
+      takeProfits: signal.takeProfits,
+      spec,
+    });
+    return {
+      ...signal,
+      entryPrice: rounded.entry ?? signal.entryPrice,
+      stopLoss: rounded.stopLoss ?? signal.stopLoss,
+      takeProfits:
+        rounded.takeProfits.length > 0
+          ? rounded.takeProfits
+          : signal.takeProfits,
+    };
+  } catch {
+    return signal;
+  }
+}
+
 function strategyToSignal(symbol, timeframe, result) {
   const base = {
     ok: true,
@@ -59,14 +88,20 @@ function strategyToSignal(symbol, timeframe, result) {
     accuracy: result.accuracy || 0,
   };
   if (!result.trade || result.skip) {
+    const keepContinuation =
+      result.side &&
+      Number(result.accuracy) >= CONTINUATION_MIN_ACCURACY &&
+      result.entry != null &&
+      result.stopLoss != null;
     return applyConservativeGate({
       ...base,
       skip: true,
       trade: false,
       reason: result.reason || SKIP_REASON.API_UNCLEAR,
-      direction: undefined,
-      entryPrice: null,
-      stopLoss: null,
+      direction: keepContinuation ? result.side : undefined,
+      entryPrice: keepContinuation ? result.entry : null,
+      stopLoss: keepContinuation ? result.stopLoss : null,
+      takeProfits: keepContinuation ? result.takeProfits : undefined,
     });
   }
   return applyConservativeGate({
@@ -112,6 +147,7 @@ async function scanSymbolOnTimeframes({
   const candidates = autoScanSymbolCandidates(brokerSymbol);
   const frames = timeframeOrder(preferredTimeframe);
   let lastSkip = null;
+  let lastContinuation = null;
   let lastError = null;
 
   for (const candidate of candidates) {
@@ -155,14 +191,24 @@ async function scanSymbolOnTimeframes({
       }
 
       const evaluated = evaluateLiveCandles(hist.candles);
-      const gated = strategyToSignal(brokerSymbol, tf.label, evaluated);
+      let gated = strategyToSignal(brokerSymbol, tf.label, evaluated);
+      gated = await roundSignalToBroker(token, brokerSymbol, gated);
       if (gated.trade && !gated.skip) {
         return gated;
       }
       lastSkip = gated;
+      if (
+        gated.direction &&
+        Number(gated.accuracy) >= CONTINUATION_MIN_ACCURACY &&
+        (!lastContinuation ||
+          Number(gated.accuracy) > Number(lastContinuation.accuracy))
+      ) {
+        lastContinuation = gated;
+      }
     }
   }
 
+  if (lastContinuation) return lastContinuation;
   if (lastSkip) return lastSkip;
   if (lastError) {
     return {

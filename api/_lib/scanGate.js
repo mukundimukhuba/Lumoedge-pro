@@ -5,6 +5,8 @@
 
 const AUTO_TRADE_MIN_ACCURACY = 70;
 const SCAN_SIGNAL_MIN_ACCURACY = 70;
+/** Continuation floor — only Auto Trade may open this with a recent same-direction signal. */
+const CONTINUATION_MIN_ACCURACY = 65;
 const MAX_STOP_PCT = 0.08;
 const MIN_STOP_PCT = 0.00015;
 
@@ -151,8 +153,14 @@ function applyConservativeGate(data) {
   if (accuracy > 0 && accuracy < SCAN_SIGNAL_MIN_ACCURACY) {
     out.skip = true;
     out.trade = false;
-    out.direction = undefined;
     out.reason = `${SKIP_REASON.LOW_ACCURACY} (${accuracy}% < ${SCAN_SIGNAL_MIN_ACCURACY}%)`;
+    // Keep same-direction + live prices in the continuation band so Auto Trade
+    // can ride a recent BUY/SELL. Default gate still SKIP. Never flip side.
+    if (accuracy >= CONTINUATION_MIN_ACCURACY && side) {
+      out.direction = side;
+    } else {
+      out.direction = undefined;
+    }
     return out;
   }
 
@@ -252,6 +260,7 @@ function autoScanSymbolCandidates(symbol) {
 module.exports = {
   AUTO_TRADE_MIN_ACCURACY,
   SCAN_SIGNAL_MIN_ACCURACY,
+  CONTINUATION_MIN_ACCURACY,
   SKIP_REASON,
   VISION_ROOT,
   LEGACY_VISION_HOST,

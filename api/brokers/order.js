@@ -56,6 +56,9 @@ module.exports = async function handler(req, res) {
     symbol,
     operation: Number(operation),
     volume: Number(volume),
+    stopLoss: result.stopLoss,
+    takeProfit: result.takeProfit,
+    stopsAdjusted: result.stopsAdjusted || false,
     result: result.result,
   });
 };

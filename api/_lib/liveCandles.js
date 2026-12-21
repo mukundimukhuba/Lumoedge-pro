@@ -13,14 +13,16 @@ const MIN_SESSION_MOVE_PCT = 0.28;
 function formatPrice(n, ref) {
   const x = Number(n);
   if (!Number.isFinite(x)) return n;
-  const decimals = Math.min(
-    6,
-    Math.max(
-      (String(ref ?? n).split('.')[1] || '').length,
-      (String(n).split('.')[1] || '').length,
-      x >= 100 ? 2 : x >= 10 ? 3 : 5,
-    ),
+  // Do not inherit extra decimals from unrounded SL math (e.g. swing*1.001 →
+  // 3666.64298). Brokers reject those as Invalid stops on XAUUSD / .cent.
+  const abs = Math.abs(x);
+  const cap = abs >= 100 ? 3 : abs >= 10 ? 3 : 5;
+  const floor = abs >= 100 ? 2 : abs >= 10 ? 3 : 5;
+  const refDecimals = Math.min(
+    (String(ref ?? n).split('.')[1] || '').length,
+    cap,
   );
+  const decimals = Math.min(6, Math.max(refDecimals, floor));
   return Number(x.toFixed(decimals));
 }
 
@@ -141,17 +143,6 @@ function evaluateLiveCandles(candles, opts = {}) {
   }
 
   const accuracy = accuracyFromStrength(strength);
-  if (accuracy < AUTO_TRADE_MIN_ACCURACY) {
-    return {
-      trade: false,
-      skip: true,
-      reason: SKIP_REASON.WEAK_MOVE,
-      sessionBias: session,
-      bounceAgainstTrend: false,
-      accuracy,
-    };
-  }
-
   const side = session === 'bull' ? 'buy' : 'sell';
   const last = candles[candles.length - 1];
   const entry = last.close;
@@ -164,6 +155,21 @@ function evaluateLiveCandles(candles, opts = {}) {
       ? Math.min(swingLow, entry) * 0.999
       : Math.max(swingHigh, entry) * 1.001;
   const takeProfits = buildTpLadder(entry, stopLoss, side, 3);
+
+  if (accuracy < AUTO_TRADE_MIN_ACCURACY) {
+    return {
+      trade: false,
+      skip: true,
+      reason: SKIP_REASON.WEAK_MOVE,
+      sessionBias: session,
+      bounceAgainstTrend: false,
+      accuracy,
+      side,
+      entry: formatPrice(entry),
+      stopLoss: formatPrice(stopLoss, entry),
+      takeProfits,
+    };
+  }
 
   return {
     trade: true,

@@ -11,6 +11,7 @@
 import { LUMOEDGE_VISION_HOST, getScanApiRoot } from './api';
 import {
   AUTO_TRADE_MIN_ACCURACY,
+  CONTINUATION_MIN_ACCURACY,
   SKIP_REASON,
   evaluateAutoTradeGate,
   type Side,
@@ -273,6 +274,7 @@ export async function postAutoScan(
     };
 
     // Low server accuracy without explicit skip → client forces skip.
+    // Keep direction + prices in the 65–69 continuation band for Auto Trade.
     if (
       parsed.ok &&
       !parsed.skip &&
@@ -284,6 +286,9 @@ export async function postAutoScan(
       parsed.skip = true;
       parsed.trade = false;
       parsed.reason = `${SKIP_REASON.LOW_ACCURACY} (${accuracy}% < ${AUTO_TRADE_MIN_ACCURACY}%)`;
+      if (accuracy < CONTINUATION_MIN_ACCURACY) {
+        parsed.direction = undefined;
+      }
     }
 
     return applyAutoScanClientGate(parsed);

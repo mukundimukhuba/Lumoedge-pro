@@ -20,6 +20,12 @@
  * mt5rest trial droplet (nyc1). Apply MTAPI UserKey on the host for a lasting license.
  */
 
+const {
+  normalizeStops,
+  tradeSpecFromSymbolParams,
+  quoteBidAsk,
+} = require('./orderStops');
+
 /** Live mt5rest droplet used when no BROKER_API_URL / LUMOEDGE_MT5_URL is set. */
 const DEFAULT_MT5_ROOT = 'http://167.99.144.190';
 
@@ -1033,9 +1039,29 @@ async function sendLiveOrder({
   if (slippage != null && Number.isFinite(Number(slippage))) {
     qs.set('slippage', String(Number(slippage)));
   }
-  const sl = Number(stopLoss);
+  const quote = await fetchLiveQuote(token, sym);
+  const spec = await fetchSymbolTradeSpec(
+    token,
+    sym,
+    quote.bid || quote.ask || stopLoss || takeProfit,
+  );
+  const normalized = normalizeStops({
+    operation: op,
+    stopLoss,
+    takeProfit,
+    bid: quote.bid,
+    ask: quote.ask,
+    digits: spec.digits,
+    point: spec.point,
+    tickSize: spec.tickSize,
+    stopsLevel: spec.stopsLevel,
+    freezeLevel: spec.freezeLevel,
+    slLevel: spec.slLevel,
+    tpLevel: spec.tpLevel,
+  });
+  const sl = Number(normalized.stopLoss);
   if (Number.isFinite(sl) && sl > 0) qs.set('stoploss', String(sl));
-  const tp = Number(takeProfit);
+  const tp = Number(normalized.takeProfit);
   if (Number.isFinite(tp) && tp > 0) qs.set('takeprofit', String(tp));
 
   const res = await mt5Get(`/OrderSend?${qs.toString()}`);
@@ -1080,7 +1106,63 @@ async function sendLiveOrder({
     }
   }
 
-  return { ok: true, status: res.status || 200, result: d };
+  return {
+    ok: true,
+    status: res.status || 200,
+    result: d,
+    stopLoss: Number.isFinite(sl) && sl > 0 ? sl : undefined,
+    takeProfit: Number.isFinite(tp) && tp > 0 ? tp : undefined,
+    stopsAdjusted: Boolean(normalized.adjusted.sl || normalized.adjusted.tp),
+  };
+}
+
+/**
+ * Live SymbolParams for digits / stops / freeze. Suffix symbols (XAUUSD.cent)
+ * must be queried with broker spelling.
+ */
+async function fetchSymbolTradeSpec(id, symbol, fallbackPrice) {
+  const token = String(id || '').trim();
+  const sym = preserveBrokerSymbol(symbol);
+  const fallback = tradeSpecFromSymbolParams(null, fallbackPrice);
+  if (!token || !sym) return fallback;
+  const qs = new URLSearchParams({ id: token, symbol: sym });
+  const res = await mt5Get(`/SymbolParams?${qs.toString()}`);
+  if (res.ok && res.data && typeof res.data === 'object') {
+    return tradeSpecFromSymbolParams(res.data);
+  }
+  const many = new URLSearchParams();
+  many.set('id', token);
+  many.append('symbol', sym);
+  const manyRes = await mt5Get(`/SymbolParamsMany?${many.toString()}`);
+  if (manyRes.ok) {
+    const rows = Array.isArray(manyRes.data)
+      ? manyRes.data
+      : Array.isArray(manyRes.data?.symbols)
+        ? manyRes.data.symbols
+        : [];
+    const hit =
+      rows.find(
+        (r) =>
+          String(r?.symbol || r?.Symbol || '').toUpperCase() ===
+          sym.toUpperCase(),
+      ) || rows[0];
+    if (hit) return tradeSpecFromSymbolParams(hit);
+  }
+  return fallback;
+}
+
+async function fetchLiveQuote(id, symbol) {
+  const token = String(id || '').trim();
+  const sym = preserveBrokerSymbol(symbol);
+  if (!token || !sym) return { bid: null, ask: null };
+  const qs = new URLSearchParams({
+    id: token,
+    symbol: sym,
+    msNotOlder: '0',
+  });
+  const res = await mt5Get(`/GetQuote?${qs.toString()}`);
+  if (!res.ok) return { bid: null, ask: null };
+  return quoteBidAsk(res.data);
 }
 
 /**
@@ -1400,6 +1482,8 @@ module.exports = {
   fetchLiveSymbols,
   fetchPriceHistoryEx,
   sendLiveOrder,
+  fetchSymbolTradeSpec,
+  fetchLiveQuote,
   probeBridgeHealth,
   searchMt5Directory,
   searchMt5Servers,
