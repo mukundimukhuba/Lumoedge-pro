@@ -16,6 +16,13 @@
  */
 export const AUTO_TRADE_MIN_ACCURACY = 70;
 
+/**
+ * Continuation floor for Auto Trade only: a follow-up scan may open the same
+ * BUY/SELL as a signal from the last few minutes even if accuracy is a bit
+ * under 70, as long as it is not SKIP/opposite. Default first-entry gate stays 70.
+ */
+export const CONTINUATION_MIN_ACCURACY = 65;
+
 /** Signals below this are treated as unclear / no direction for display tradeability. */
 export const SCAN_SIGNAL_MIN_ACCURACY = 70;
 
@@ -66,14 +73,16 @@ export const SKIP_REASON = {
 export type SkipReasonCode = (typeof SKIP_REASON)[keyof typeof SKIP_REASON];
 
 export function formatPrice(n: number, ref = n): string {
-  const decimals = Math.min(
-    6,
-    Math.max(
-      (String(ref).split('.')[1] || '').length,
-      (String(n).split('.')[1] || '').length,
-      n >= 100 ? 2 : n >= 10 ? 3 : 5,
-    ),
+  // Do not inherit extra decimals from unrounded SL math (swing*1.001).
+  // Brokers reject those as Invalid stops on XAUUSD / XAUUSD.cent.
+  const abs = Math.abs(n);
+  const cap = abs >= 100 ? 3 : abs >= 10 ? 3 : 5;
+  const floor = abs >= 100 ? 2 : abs >= 10 ? 3 : 5;
+  const refDecimals = Math.min(
+    (String(ref).split('.')[1] || '').length,
+    cap,
   );
+  const decimals = Math.min(6, Math.max(refDecimals, floor));
   return n.toFixed(decimals);
 }
 

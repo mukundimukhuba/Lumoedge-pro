@@ -17,6 +17,7 @@
     "test:scanner-quality": "node scripts/test-scanner-quality.js",
     "test:scanner-execute": "node scripts/test-scanner-execute.js",
     "test:autotrade-android-scan": "node scripts/test-autotrade-limit-android-scan.js",
+    "test:autotrade-stops-continuation": "node scripts/test-autotrade-stops-continuation.js",
     "test:android-api-root": "node scripts/test-android-api-root.js",
     "test:economic-calendar": "node scripts/test-economic-calendar.js"
   }

@@ -14,6 +14,7 @@ import {
 } from './scan/autoApi';
 import {
   AUTO_TRADE_MIN_ACCURACY,
+  CONTINUATION_MIN_ACCURACY,
   SKIP_REASON,
   buildTpLadder,
   clampLot,
@@ -22,6 +23,13 @@ import {
   formatPrice,
   formatSkipReasons,
 } from './scan/strategy';
+import {
+  canContinueRecentSignal,
+  findRecentSignal,
+  loadRecentDirectionSignals,
+  parseTradeSide,
+  rememberDirectionSignal,
+} from './scan/continuation';
 import {
   formatOrderSendComment,
   sendBrokerOrder,
@@ -149,6 +157,8 @@ export function AutoTradeEngineOverlay({
           return;
         }
         chosenSymbol = markets[0];
+        const recentSignals = await loadRecentDirectionSignals();
+        let usedContinuation = false;
 
         for (let mi = 0; mi < markets.length; mi++) {
           if (ac.signal.aborted || id !== runId.current) return;
@@ -183,7 +193,13 @@ export function AutoTradeEngineOverlay({
             continue;
           }
 
-          if (api.skip || api.trade === false) {
+          const lastSame = findRecentSignal(recentSignals, symbol);
+          const continuation = canContinueRecentSignal(
+            { ...api, symbol },
+            lastSame,
+          );
+
+          if ((api.skip || api.trade === false) && !continuation) {
             const why =
               api.reason ||
               formatSkipReasons(api.gateReasons || []) ||
@@ -204,12 +220,7 @@ export function AutoTradeEngineOverlay({
               lotSize,
               trades,
             });
-          const side =
-            api.direction === 'sell'
-              ? 'sell'
-              : api.direction === 'buy'
-                ? 'buy'
-                : null;
+          const side = parseTradeSide(api.direction);
           const gate = evaluateAutoTradeGate({
             accuracy: Number(api.accuracy) || 0,
             side,
@@ -221,6 +232,9 @@ export function AutoTradeEngineOverlay({
             trades: clampTrades(setupPreview?.trades ?? trades),
             requireMt5: true,
             mt5Connected: true,
+            minAccuracy: continuation
+              ? CONTINUATION_MIN_ACCURACY
+              : AUTO_TRADE_MIN_ACCURACY,
           });
           if (!gate.allowed) {
             const why =
@@ -237,9 +251,21 @@ export function AutoTradeEngineOverlay({
               ...api,
               symbol,
               timeframe: api.timeframe || AUTO_TIMEFRAMES[0],
+              skip: false,
+              trade: true,
             };
             chosenSymbol = symbol;
             chosenTf = api.timeframe || AUTO_TIMEFRAMES[0];
+            usedContinuation = continuation;
+            const rememberedSide = parseTradeSide(api.direction);
+            if (rememberedSide) {
+              void rememberDirectionSignal({
+                symbol,
+                side: rememberedSide,
+                at: Date.now(),
+                accuracy: Number(api.accuracy) || 0,
+              });
+            }
             break;
           }
 
@@ -320,6 +346,9 @@ export function AutoTradeEngineOverlay({
           trades: sendTrades,
           requireMt5: true,
           mt5Connected: true,
+          minAccuracy: usedContinuation
+            ? CONTINUATION_MIN_ACCURACY
+            : AUTO_TRADE_MIN_ACCURACY,
         });
         if (!finalGate.allowed) {
           setPhase('error');
@@ -597,7 +626,8 @@ export function AutoTradeEngineOverlay({
               ) : null}
               {signal.accuracy != null ? (
                 <Text style={styles.signalSum}>
-                  Gate ≥{AUTO_TRADE_MIN_ACCURACY}% · live prices required · prefer
+                  Gate ≥{AUTO_TRADE_MIN_ACCURACY}% · continuation of a recent
+                  same-direction signal allowed · live prices required · prefer
                   SKIP
                 </Text>
               ) : null}

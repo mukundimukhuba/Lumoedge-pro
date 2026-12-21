@@ -1576,7 +1576,7 @@ export function ChartScannerScreen() {
 
       const mt5Live = Boolean(String(token || '').trim());
 
-      if (norm.skip && !norm.direction) {
+      if (norm.skip) {
         // Real strategy SKIP (flat / bounce / weak) — never fake SIGNAL DETECTED.
         setStage3('done');
         setStage4('done');
