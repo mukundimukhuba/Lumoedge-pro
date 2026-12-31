@@ -17,6 +17,7 @@ import {
   type ReactNode,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import type { MentorSession } from './auth/mentorAuth';
 import {
   compressEaPicture,
@@ -584,9 +585,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [mentorReady, catalogLoadOpts]);
 
   // Keep portal + Activate in sync (same tab custom event, BroadcastChannel,
-  // cross-tab storage, and window focus).
+  // cross-tab storage, and window focus). Web only — RN's window lacks DOM events.
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (typeof window.addEventListener !== 'function') return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const kick = () => {
       if (timer) clearTimeout(timer);
@@ -600,12 +602,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === 'visible') kick();
     };
     window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVis);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVis);
+    }
     return () => {
       unsub();
       if (timer) clearTimeout(timer);
       window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVis);
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVis);
+      }
     };
   }, [refreshLicenseCatalog]);
 
@@ -1256,15 +1262,30 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         kick();
       }
     };
-    if (typeof window !== 'undefined') {
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      typeof window.addEventListener === 'function'
+    ) {
       window.addEventListener('focus', onFocus);
-      document.addEventListener('visibilitychange', onVis);
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onVis);
+      }
     }
     return () => {
       if (timer) clearInterval(timer);
-      if (typeof window !== 'undefined') {
+      if (
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined' &&
+        typeof window.removeEventListener === 'function'
+      ) {
         window.removeEventListener('focus', onFocus);
-        document.removeEventListener('visibilitychange', onVis);
+        if (
+          typeof document !== 'undefined' &&
+          typeof document.removeEventListener === 'function'
+        ) {
+          document.removeEventListener('visibilitychange', onVis);
+        }
       }
     };
   }, [activeEa?.eaId, refreshActiveEaBranding]);
@@ -1716,13 +1737,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const onFocus = () => {
       void kick();
     };
-    if (typeof window !== 'undefined') {
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      typeof window.addEventListener === 'function'
+    ) {
       window.addEventListener('focus', onFocus);
     }
     return () => {
       cancelled = true;
       clearInterval(timer);
-      if (typeof window !== 'undefined') {
+      if (
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined' &&
+        typeof window.removeEventListener === 'function'
+      ) {
         window.removeEventListener('focus', onFocus);
       }
     };
