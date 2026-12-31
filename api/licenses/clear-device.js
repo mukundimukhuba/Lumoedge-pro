@@ -5,9 +5,10 @@ const { clearDeviceBindForAdmin } = require('../_lib/licenseExclusivity');
 
 /**
  * POST /api/licenses/clear-device
- * Body: { keyId, actorEmail }
+ * Body: { keyId?, assigneeEmail?, actorEmail }
  * Super-admin reclaim: clears device_id so the client can activate on a new
- * phone. Does not revoke the key or expire the subscription.
+ * phone. Pass assigneeEmail to clear every live bind for that client (preferred
+ * when the install reminted device_id). Does not revoke or expire the sub.
  */
 module.exports = async function handler(req, res) {
   applyCors(res);
@@ -38,6 +39,13 @@ module.exports = async function handler(req, res) {
 
   const result = await clearDeviceBindForAdmin({
     keyId: body.keyId || body.id || body.key_id || '',
+    assigneeEmail:
+      body.assigneeEmail ||
+      body.assignee_email ||
+      body.clientEmail ||
+      body.client_email ||
+      body.email ||
+      '',
     actorEmail: body.actorEmail || body.actor_email || '',
   });
 
@@ -54,7 +62,9 @@ module.exports = async function handler(req, res) {
   return json(res, 200, {
     ok: true,
     cleared: true,
+    clearedCount: result.clearedCount ?? (result.keyId ? 1 : 0),
     keyId: result.keyId,
+    keyIds: result.keyIds || (result.keyId ? [result.keyId] : []),
     assigneeEmail: result.assigneeEmail,
     configured: true,
   });

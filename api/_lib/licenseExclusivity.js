@@ -430,50 +430,14 @@ async function assertEmailDeviceAllowed(clientEmail, deviceId) {
 }
 
 /**
- * Super-admin reclaim: clear device_id so the client can activate on a new phone.
+ * Clear device_id (+ storage mirror) for one license_keys row.
  * Does not revoke the key or expire the subscription.
  */
-async function clearDeviceBindForAdmin({ keyId, actorEmail }) {
-  const actor = normalizeEmail(actorEmail);
-  const id = String(keyId || '').trim();
-  const { isSuperAdmin } = require('./mentorScope');
-  if (!actor || !isSuperAdmin(actor)) {
-    return {
-      ok: false,
-      status: 403,
-      error: 'Only the super admin can clear a device bind',
-      code: 'forbidden',
-    };
-  }
+async function clearOneDeviceBind(row) {
+  const id = String(row.id || '').trim();
   if (!id) {
-    return {
-      ok: false,
-      status: 400,
-      error: 'keyId is required',
-      code: 'key_required',
-    };
+    return { ok: false, error: 'missing id', code: 'key_required' };
   }
-
-  let row = null;
-  try {
-    const sel = await sbFetch(
-      `/rest/v1/license_keys?id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
-    );
-    if (sel.ok && Array.isArray(sel.json) && sel.json[0]) {
-      row = sel.json[0];
-    }
-  } catch {
-    /* ignore */
-  }
-  if (!row) {
-    return {
-      ok: false,
-      status: 404,
-      error: 'License key not found',
-      code: 'not_found',
-    };
-  }
-
   const patch = { device_id: null };
   const upd = await sbFetch(
     `/rest/v1/license_keys?id=eq.${encodeURIComponent(id)}`,
@@ -488,7 +452,6 @@ async function clearDeviceBindForAdmin({ keyId, actorEmail }) {
       upd.json?.message || upd.json?.code || upd.text?.slice(0, 120) || 'update failed';
     return {
       ok: false,
-      status: 502,
       error: String(msg).slice(0, 160),
       code: 'update_failed',
     };
@@ -512,10 +475,110 @@ async function clearDeviceBindForAdmin({ keyId, actorEmail }) {
 
   return {
     ok: true,
-    cleared: true,
     keyId: id,
     assigneeEmail:
       normalizeEmail(row.assignee_email || row.assigneeEmail) || null,
+    hadDevice: Boolean(String(row.device_id || row.deviceId || '').trim()),
+  };
+}
+
+/**
+ * Super-admin reclaim: clear device_id so the client can activate on a new phone.
+ * Accepts keyId and/or assigneeEmail (clears every live key for that email).
+ * Does not revoke the key or expire the subscription.
+ */
+async function clearDeviceBindForAdmin({ keyId, assigneeEmail, actorEmail }) {
+  const actor = normalizeEmail(actorEmail);
+  const id = String(keyId || '').trim();
+  const email = normalizeEmail(assigneeEmail);
+  const { isSuperAdmin } = require('./mentorScope');
+  if (!actor || !isSuperAdmin(actor)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Only the super admin can clear a device bind',
+      code: 'forbidden',
+    };
+  }
+  if (!id && !email) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'keyId or assigneeEmail is required',
+      code: 'target_required',
+    };
+  }
+
+  /** @type {object[]} */
+  let targets = [];
+  if (id) {
+    try {
+      const sel = await sbFetch(
+        `/rest/v1/license_keys?id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
+      );
+      if (sel.ok && Array.isArray(sel.json) && sel.json[0]) {
+        targets = [sel.json[0]];
+      }
+    } catch {
+      /* ignore */
+    }
+    if (!targets.length) {
+      return {
+        ok: false,
+        status: 404,
+        error: 'License key not found',
+        code: 'not_found',
+      };
+    }
+  } else {
+    const live = await findLiveKeysForEmail(email);
+    targets = live.filter((row) =>
+      Boolean(String(row.device_id || row.deviceId || '').trim()),
+    );
+    // Idempotent: email with live keys but no binds still succeeds.
+    if (!targets.length && live.length) {
+      return {
+        ok: true,
+        cleared: true,
+        clearedCount: 0,
+        keyIds: [],
+        keyId: null,
+        assigneeEmail: email,
+      };
+    }
+    if (!targets.length) {
+      return {
+        ok: false,
+        status: 404,
+        error: 'No live license found for that email',
+        code: 'not_found',
+      };
+    }
+  }
+
+  const keyIds = [];
+  let assignee = email || null;
+  for (const row of targets) {
+    const one = await clearOneDeviceBind(row);
+    if (!one.ok) {
+      return {
+        ok: false,
+        status: 502,
+        error: one.error || 'update failed',
+        code: one.code || 'update_failed',
+      };
+    }
+    keyIds.push(one.keyId);
+    if (!assignee && one.assigneeEmail) assignee = one.assigneeEmail;
+  }
+
+  return {
+    ok: true,
+    cleared: true,
+    clearedCount: keyIds.length,
+    keyIds,
+    keyId: keyIds[0] || null,
+    assigneeEmail: assignee,
   };
 }
 

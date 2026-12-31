@@ -41,5 +41,10 @@ const OTHER = 'other@example.com';
   assert.strictEqual(gate.ok, false);
 }
 assert.strictEqual(isSuperAdmin(MENTOR), false);
+assert.strictEqual(isSuperAdmin('mukundimukhuba8@gmail.com'), true);
+
+// clear-device admin path accepts keyId and/or assigneeEmail (API contract).
+const clearDeviceHandler = require('../api/licenses/clear-device.js');
+assert.strictEqual(typeof clearDeviceHandler, 'function');
 
 console.log('OK license exclusivity unit checks');

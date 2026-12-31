@@ -425,20 +425,30 @@ export function LicenseKeysPanel() {
   };
 
   /** Super-admin reclaim: unlock phone exclusivity without revoking the key. */
-  const onClearDevice = async (keyId: string, label: string) => {
-    const confirmMsg = `Clear device bind for ${label}? The client can then activate on a new phone. The license key stays valid.`;
+  const onClearDevice = async (input: {
+    keyId?: string;
+    assigneeEmail?: string;
+    label: string;
+  }) => {
+    const confirmMsg = `Clear device lock for ${input.label}? The client can then Access / activate on their current phone. The license key stays valid.`;
     const runClear = async () => {
       setFlashError(false);
-      setFlash('Clearing device bind…');
-      const res = await clearLicenseDeviceBind(keyId);
+      setFlash('Clearing device lock…');
+      const res = await clearLicenseDeviceBind({
+        keyId: input.keyId,
+        assigneeEmail: input.assigneeEmail,
+      });
       if (!res.ok) {
         setFlashError(true);
         setFlash(toSafeUserMessage(res.error, 'portal'));
         return;
       }
       setFlashError(false);
+      const n = res.clearedCount;
       setFlash(
-        'Device bind cleared. Client can activate on a new phone with this key.',
+        typeof n === 'number'
+          ? `Device lock cleared (${n} key${n === 1 ? '' : 's'}). Client can Access / activate on this phone.`
+          : 'Device lock cleared. Client can Access / activate on this phone.',
       );
       await refreshScopedLicenseKeys({ role: 'mentor', email: mentorEmail });
     };
@@ -453,16 +463,24 @@ export function LicenseKeysPanel() {
       await runClear();
       return;
     }
-    Alert.alert('Clear device bind', confirmMsg, [
+    Alert.alert('Clear device lock', confirmMsg, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Clear device',
+        text: 'Clear device lock',
         onPress: () => {
           void runClear();
         },
       },
     ]);
   };
+
+  const emailForClearLock = useMemo(() => {
+    const fromAssignee = assigneeEmail.trim().toLowerCase();
+    if (isValidEmail(fromAssignee)) return fromAssignee;
+    const fromSearch = keysQuery.trim().toLowerCase();
+    if (isValidEmail(fromSearch)) return fromSearch;
+    return '';
+  }, [assigneeEmail, keysQuery]);
 
   return (
     <View style={styles.wrap}>
@@ -484,6 +502,41 @@ export function LicenseKeysPanel() {
                   myEas.length === 1 ? '' : 's'
                 }`}
           </Text>
+        ) : null}
+
+        {isAdmin ? (
+          <View style={styles.clearLockBox}>
+            <Text style={styles.label}>CLEAR DEVICE LOCK (SUPER ADMIN)</Text>
+            <Text style={styles.hint}>
+              Unlocks Access / Register when a client’s phone reminted its
+              device id. Uses the client email below (or a full email in the
+              keys search). Does not revoke the key or expire the subscription.
+            </Text>
+            <Pressable
+              onPress={() => {
+                if (!emailForClearLock) {
+                  setFlashError(true);
+                  setFlash(
+                    'Enter the client’s registered email first (or search by full email).',
+                  );
+                  return;
+                }
+                void onClearDevice({
+                  assigneeEmail: emailForClearLock,
+                  label: emailForClearLock,
+                });
+              }}
+              style={styles.clearDeviceBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Clear device lock for client email"
+            >
+              <Text style={styles.clearDeviceText}>
+                {emailForClearLock
+                  ? `Clear device lock · ${emailForClearLock}`
+                  : 'Clear device lock (enter email)'}
+              </Text>
+            </Pressable>
+          </View>
         ) : null}
 
         <Text style={styles.label}>1 · SELECT YOUR EA</Text>
@@ -723,17 +776,19 @@ export function LicenseKeysPanel() {
                       {k.deviceId ? (
                         <Pressable
                           onPress={() =>
-                            void onClearDevice(
-                              k.id,
-                              k.assigneeEmail || k.assigneeName || k.key,
-                            )
+                            void onClearDevice({
+                              keyId: k.id,
+                              assigneeEmail: k.assigneeEmail || undefined,
+                              label:
+                                k.assigneeEmail || k.assigneeName || k.key,
+                            })
                           }
                           style={styles.clearDeviceBtn}
                           accessibilityRole="button"
-                          accessibilityLabel={`Clear device bind for ${k.assigneeEmail || k.eaName}`}
+                          accessibilityLabel={`Clear device lock for ${k.assigneeEmail || k.eaName}`}
                         >
                           <Text style={styles.clearDeviceText}>
-                            Clear device
+                            Clear device lock
                           </Text>
                         </Pressable>
                       ) : null}
@@ -924,6 +979,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
     marginTop: 4,
+  },
+  clearLockBox: {
+    gap: 6,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: '#1F2937',
   },
   clearDeviceBtn: {
     alignSelf: 'flex-start',
