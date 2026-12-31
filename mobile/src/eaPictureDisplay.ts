@@ -7,10 +7,33 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Image, Platform } from 'react-native';
+import { getApiRoot } from './apiRoot';
 import { eaPictureVaultKey, vaultGetPicture } from './pictureVault';
 
 export function isHttpPictureUri(uri: string | null | undefined): uri is string {
   return !!uri && /^https?:\/\//i.test(uri);
+}
+
+/**
+ * Same-origin / Vercel copy of a Storage object, recovered without
+ * downloading from Supabase (needed while egress quota returns HTTP 402).
+ */
+export function hostedEaPictureUri(
+  uri: string | null | undefined,
+): string | null {
+  if (!uri) return null;
+  const m =
+    /\/storage\/v1\/object\/public\/ea-pictures\/((?:eas|keys)\/[^/?#]+)/i.exec(
+      uri,
+    );
+  if (!m) return null;
+  const path = `/ea-pictures/${m[1]}`;
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const origin = window.location?.origin;
+    if (origin) return `${origin}${path}`;
+  }
+  const root = getApiRoot();
+  return root ? `${root}${path}` : path;
 }
 
 async function remoteHttpPictureLoads(uri: string): Promise<boolean> {
@@ -96,6 +119,15 @@ export function useEaPictureWithVaultFallback(
       if (!cancelled && vault) {
         setResolved({ eaId, remote, uri: vault });
       }
+      const hosted = hostedEaPictureUri(remote);
+      if (hosted && hosted !== remote) {
+        const hostedOk = await remoteHttpPictureLoads(hosted);
+        if (cancelled) return;
+        if (hostedOk) {
+          setResolved({ eaId, remote, uri: hosted });
+          return;
+        }
+      }
       const remoteOk = await remoteHttpPictureLoads(remote);
       if (cancelled) return;
       setResolved({
@@ -111,6 +143,14 @@ export function useEaPictureWithVaultFallback(
 
   const onError = useCallback(() => {
     void (async () => {
+      const hosted = hostedEaPictureUri(remote);
+      if (hosted && hosted !== uri) {
+        const hostedOk = await remoteHttpPictureLoads(hosted);
+        if (hostedOk) {
+          setResolved({ eaId, remote, uri: hosted });
+          return;
+        }
+      }
       if (eaId) {
         const vault = await vaultGetPicture(eaPictureVaultKey(eaId));
         if (vault && vault !== uri) {
