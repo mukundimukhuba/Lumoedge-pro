@@ -10,7 +10,7 @@
  * Env precedence (read at call time — not module load):
  *   1. BROKER_API_URL (canonical Vercel secret)
  *   2. LUMOEDGE_MT5_URL (legacy alias only — must NOT override a newer BROKER_API_URL)
- *   3. http://167.99.144.190 (live mt5rest droplet — NOT lumoedge.com; that host 404s /api/mt5*)
+ *   3. http://45.55.82.51 (live mt5rest droplet — NOT lumoedge.com; that host 404s /api/mt5*)
  *
  * Prior bug: LUMOEDGE_MT5_URL was preferred and captured at cold-start, so a stale
  * LUMOEDGE value (e.g. hung 134.209.68.188) kept winning after BROKER_API_URL was updated.
@@ -18,6 +18,9 @@
  * marketing site replaced the MT5 bridge.
  * 2026-12-09: default moved off expired-trial host 142.93.68.250 onto a fresh
  * mt5rest trial droplet (nyc1). Apply MTAPI UserKey on the host for a lasting license.
+ * 2026-12-30: 14-day trial on 167.99.144.190 expired (LoginId CheckMT5). Default
+ * moved to a fresh trial droplet. Production lumoedgepro still uses front IP
+ * 142.93.68.250, which nginx-proxies to this backend.
  */
 
 const {
@@ -27,7 +30,7 @@ const {
 } = require('./orderStops');
 
 /** Live mt5rest droplet used when no BROKER_API_URL / LUMOEDGE_MT5_URL is set. */
-const DEFAULT_MT5_ROOT = 'http://167.99.144.190';
+const DEFAULT_MT5_ROOT = 'http://45.55.82.51';
 
 function normalizeMt5Base(raw) {
   return String(raw || '')
@@ -145,6 +148,9 @@ function humanizeConnectError(raw, { server } = {}) {
     )
   ) {
     return `MT5 bridge is down or unreachable right now. Connect cannot succeed until the broker API host answers /health — restart mt5rest on the droplet, then retry. (${tech})`;
+  }
+  if (/trial expired|purchase full version/i.test(msg)) {
+    return `MT5 bridge trial expired while talking to ${srv}. New broker connects stay blocked until the mt5rest host is renewed or a paid MTAPI UserKey is applied. (${tech})`;
   }
   if (/license\s*\/?\s*session|lic\d*\.mtapi\.io|license service/i.test(msg)) {
     return `MT5 bridge license check failed while talking to ${srv}. The droplet mt5rest trial/license must reach lic*.mtapi.io — renew/activate the mtapi license on the broker API host, then retry. (${tech})`;
