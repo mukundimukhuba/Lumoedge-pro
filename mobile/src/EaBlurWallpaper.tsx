@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { useAppState } from './AppState';
 import { eaPictureImageSource } from './eaPicture';
+import { useEaPictureWithVaultFallback } from './eaPictureDisplay';
 
 const fallbackMascot = require('../assets/mascot.jpg');
 
@@ -43,18 +44,23 @@ export function useActiveEaPictureSource(
 ): {
   source: ImageSourcePropType;
   uri: string | null;
+  onError: () => void;
 } {
   const { activeEa } = useAppState();
   const { width, height } = useWindowDimensions();
-  const raw = isUsablePictureUri(activeEa?.pictureUri)
+  const remote = isUsablePictureUri(activeEa?.pictureUri)
     ? activeEa.pictureUri
     : null;
+  const { uri: raw, onError } = useEaPictureWithVaultFallback(
+    activeEa?.eaId,
+    remote,
+  );
   const frame = layout ?? { width: Math.max(1, width), height: Math.max(1, height) };
   const source = useMemo<ImageSourcePropType>(() => {
     if (!raw) return fallbackMascot;
     return eaPictureImageSource(raw, frame);
   }, [raw, frame.width, frame.height]);
-  return { source, uri: raw };
+  return { source, uri: raw, onError };
 }
 
 type Props = {
@@ -62,6 +68,8 @@ type Props = {
   source?: ImageSourcePropType | null;
   /** Optional raw URI for sharper web <img> path (same as hero). */
   uri?: string | null;
+  /** Called when the remote picture URL fails to decode. */
+  onError?: () => void;
   style?: StyleProp<ViewStyle>;
   /** Extra darken (0–1) on top of default scrim — for dense text screens. */
   darken?: number;
@@ -74,6 +82,7 @@ type Props = {
 export function EaBlurWallpaper({
   source,
   uri,
+  onError,
   style,
   darken = 0,
 }: Props) {
@@ -81,6 +90,7 @@ export function EaBlurWallpaper({
   const fallback = useActiveEaPictureSource({ width, height });
   const imgSource = source ?? fallback.source;
   const rawUri = uri === undefined ? fallback.uri : uri;
+  const handleError = onError ?? fallback.onError;
   const extraScrim =
     darken > 0 ? `rgba(0,0,0,${Math.min(0.85, Math.max(0, darken))})` : null;
 
@@ -100,6 +110,7 @@ export function EaBlurWallpaper({
           alt=""
           aria-hidden
           draggable={false}
+          onError={handleError}
           style={{
             position: 'absolute',
             left: 0,
@@ -121,6 +132,7 @@ export function EaBlurWallpaper({
           pointerEvents="none"
           source={imgSource}
           resizeMode="cover"
+          onError={handleError}
           blurRadius={Platform.OS === 'web' ? 0 : BLUR_RADIUS}
           style={[
             styles.img,
