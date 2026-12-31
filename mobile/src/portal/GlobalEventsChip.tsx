@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useAppState } from '../AppState';
 import {
   listUpcomingSignalEvents,
   type SignalEvent,
@@ -61,6 +62,7 @@ export function GlobalEventsChip({
   rightInset?: number;
   accent?: string;
 }) {
+  const { activeEa, eaAccess, mentor } = useAppState();
   const [events, setEvents] = useState<SignalEvent[]>([]);
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
@@ -75,13 +77,23 @@ export function GlobalEventsChip({
 
   const load = useCallback(async () => {
     try {
-      setEvents(await listUpcomingSignalEvents());
+      const eaId = String(activeEa?.eaId || '').trim();
+      const viewerEmail =
+        String(eaAccess?.email || mentor?.email || '')
+          .trim()
+          .toLowerCase() || undefined;
+      setEvents(
+        await listUpcomingSignalEvents({
+          eaIds: eaId ? [eaId] : [],
+          viewerEmail,
+        }),
+      );
     } catch {
       /* keep prior */
     } finally {
       setReady(true);
     }
-  }, []);
+  }, [activeEa?.eaId, eaAccess?.email, mentor?.email]);
 
   useEffect(() => {
     void load();
