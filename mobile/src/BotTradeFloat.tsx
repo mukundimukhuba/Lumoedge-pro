@@ -104,6 +104,7 @@ function formatWhen(iso: string) {
 type Props = {
   accent: string;
   botImage: ImageSourcePropType;
+  onBotImageError?: () => void;
   botName?: string | null;
   /** Auto Trade engine currently open on Home */
   engineRunning?: boolean;
@@ -118,6 +119,7 @@ type Props = {
 export function BotTradeFloat({
   accent,
   botImage,
+  onBotImageError,
   botName,
   engineRunning = false,
   historyTick = 0,
@@ -310,6 +312,7 @@ export function BotTradeFloat({
           <View style={styles.fabImgWrap} pointerEvents="none">
             <Image
               source={botImage}
+              onError={onBotImageError}
               style={[
                 styles.fabImg,
                 Platform.OS === 'web'

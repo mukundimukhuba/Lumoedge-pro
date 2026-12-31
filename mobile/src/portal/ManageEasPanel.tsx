@@ -12,11 +12,40 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { SYMBOLS as PRESET_SYMBOLS, useAppState } from '../AppState';
 import { compressEaPicture } from '../eaPicture';
+import { useEaPictureWithVaultFallback } from '../eaPictureDisplay';
 import { isSuperAdminEmail, scopeCatalogForMentor } from './mentorScope';
 
 const ACCENT = '#7C5CFF';
 const fallbackMascot = require('../../assets/mascot.jpg');
 const QUICK_PRESETS = PRESET_SYMBOLS.slice(0, 8);
+
+function EaCatalogThumb({
+  eaId,
+  pictureUri,
+}: {
+  eaId: string;
+  pictureUri: string | null;
+}) {
+  const missingPic =
+    !pictureUri ||
+    !(
+      pictureUri.startsWith('data:') ||
+      pictureUri.startsWith('blob:') ||
+      pictureUri.startsWith('http')
+    );
+  const { uri, onError } = useEaPictureWithVaultFallback(
+    eaId,
+    missingPic ? null : pictureUri,
+  );
+  return (
+    <Image
+      source={uri ? { uri } : fallbackMascot}
+      onError={onError}
+      style={styles.eaThumb}
+      resizeMode="cover"
+    />
+  );
+}
 
 async function uriToDataUrl(uri: string): Promise<string> {
   if (uri.startsWith('data:')) return uri;
@@ -392,13 +421,7 @@ export function ManageEasPanel() {
             return (
               <View key={ea.id} style={styles.eaRowWrap}>
                 <View style={styles.eaRow}>
-                  <Image
-                    source={
-                      !missingPic ? { uri: ea.pictureUri! } : fallbackMascot
-                    }
-                    style={styles.eaThumb}
-                    resizeMode="cover"
-                  />
+                  <EaCatalogThumb eaId={ea.id} pictureUri={ea.pictureUri} />
                   <View style={{ flex: 1 }}>
                     {isEditing ? (
                       <TextInput

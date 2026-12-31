@@ -97,13 +97,6 @@ for (const name of brandFiles) {
   fs.copyFileSync(from, path.join(dest, name));
 }
 
-for (const p of ['portal', 'portal/dashboard', 'portal/pending']) {
-  fs.mkdirSync(path.join(dest, p), { recursive: true });
-  fs.copyFileSync(path.join(dest, 'index.html'), path.join(dest, p, 'index.html'));
-}
-fs.copyFileSync(path.join(dest, 'index.html'), path.join(dest, '404.html'));
-
-// Optional local convenience copy to repo root (does not overwrite api/)
 function copyDir(from, to) {
   fs.mkdirSync(to, { recursive: true });
   for (const ent of fs.readdirSync(from, { withFileTypes: true })) {
@@ -113,6 +106,19 @@ function copyDir(from, to) {
     else fs.copyFileSync(a, b);
   }
 }
+
+const eaPicturesFrom = path.join(publicDir, 'ea-pictures');
+if (fs.existsSync(eaPicturesFrom)) {
+  copyDir(eaPicturesFrom, path.join(dest, 'ea-pictures'));
+}
+
+for (const p of ['portal', 'portal/dashboard', 'portal/pending']) {
+  fs.mkdirSync(path.join(dest, p), { recursive: true });
+  fs.copyFileSync(path.join(dest, 'index.html'), path.join(dest, p, 'index.html'));
+}
+fs.copyFileSync(path.join(dest, 'index.html'), path.join(dest, '404.html'));
+
+// Optional local convenience copy to repo root (does not overwrite api/)
 for (const name of ['_expo', 'assets']) {
   const from = path.join(dest, name);
   if (fs.existsSync(from)) copyDir(from, path.join(root, name));
@@ -121,6 +127,10 @@ fs.copyFileSync(path.join(dest, 'index.html'), path.join(root, 'index.html'));
 for (const name of brandFiles) {
   const from = path.join(dest, name);
   if (fs.existsSync(from)) fs.copyFileSync(from, path.join(root, name));
+}
+const eaPicturesDest = path.join(dest, 'ea-pictures');
+if (fs.existsSync(eaPicturesDest)) {
+  copyDir(eaPicturesDest, path.join(root, 'ea-pictures'));
 }
 for (const p of ['portal', 'portal/dashboard', 'portal/pending']) {
   fs.mkdirSync(path.join(root, p), { recursive: true });

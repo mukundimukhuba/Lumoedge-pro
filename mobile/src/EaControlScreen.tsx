@@ -12,7 +12,6 @@ import {
   Text,
   useWindowDimensions,
   View,
-  type ImageSourcePropType,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -24,8 +23,7 @@ import { AutoTradeEngineOverlay } from './AutoTradeEngineOverlay';
 import { pushAutoTradeHistory } from './autoTradeHistory';
 import { BotTradeFloat } from './BotTradeFloat';
 import { loadMt5Token } from './brokers/mt5Token';
-import { EaBlurWallpaper } from './EaBlurWallpaper';
-import { eaPictureImageSource } from './eaPicture';
+import { EaBlurWallpaper, useActiveEaPictureSource } from './EaBlurWallpaper';
 import { EdgesBottomDock } from './EdgesBottomDock';
 import { LicenseActivateScreen } from './LicenseActivateScreen';
 import { pushAppPage } from './navPush';
@@ -132,19 +130,6 @@ export function EaControlRoot() {
   );
 }
 
-const fallbackMascot = require('../assets/mascot.jpg');
-
-function isUsablePictureUri(uri: string | null | undefined): uri is string {
-  return (
-    !!uri &&
-    (uri.startsWith('data:') ||
-      uri.startsWith('blob:') ||
-      uri.startsWith('http') ||
-      uri.startsWith('file:') ||
-      uri.startsWith('/'))
-  );
-}
-
 export function EaControlScreen() {
   const router = useRouter();
   const { height: windowH, width: windowW } = useWindowDimensions();
@@ -160,9 +145,6 @@ export function EaControlScreen() {
     clearActiveEa,
   } = useAppState();
   const eaTitle = activeEa?.name?.trim() || 'edges ea control';
-  const rawPictureUri = isUsablePictureUri(activeEa?.pictureUri)
-    ? activeEa.pictureUri
-    : null;
   const [sheet, setSheet] = useState<Sheet>('none');
   const [calMonth] = useState(() => new Date());
   const [pickedDay, setPickedDay] = useState<number | null>(() =>
@@ -231,10 +213,11 @@ export function EaControlScreen() {
     [windowW, heroTotalH],
   );
   /** One URI / source for hero + status/FAB avatars — no separate low-res path. */
-  const eaPicture = useMemo<ImageSourcePropType>(() => {
-    if (!rawPictureUri) return fallbackMascot;
-    return eaPictureImageSource(rawPictureUri, heroLayout);
-  }, [rawPictureUri, heroLayout]);
+  const {
+    source: eaPicture,
+    uri: rawPictureUri,
+    onError: onPictureError,
+  } = useActiveEaPictureSource(heroLayout);
   const dockPad = Math.max(6, 2 + safeBottom);
   const dockH = Math.round(58 * scale) + dockPad;
   /** Reference stack gaps ≈ 10–15px (use 12). */
@@ -402,7 +385,11 @@ export function EaControlScreen() {
       }}
     >
       {/* iPhone-style blurred EA wallpaper — sharp hero sits above. */}
-      <EaBlurWallpaper source={eaPicture} uri={rawPictureUri} />
+      <EaBlurWallpaper
+        source={eaPicture}
+        uri={rawPictureUri}
+        onError={onPictureError}
+      />
 
       <MirrorSignalListener />
 
@@ -462,6 +449,7 @@ export function EaControlScreen() {
               src={rawPictureUri}
               alt=""
               draggable={false}
+              onError={onPictureError}
               style={{
                 position: 'absolute',
                 left: 0,
@@ -478,6 +466,7 @@ export function EaControlScreen() {
               source={eaPicture}
               style={styles.heroCoverImg}
               resizeMode="cover"
+              onError={onPictureError}
               accessibilityIgnoresInvertColors
             />
           )}
@@ -630,6 +619,7 @@ export function EaControlScreen() {
               >
                 <Image
                   source={eaPicture}
+                  onError={onPictureError}
                   style={[
                     styles.statusThumb,
                     {
@@ -747,6 +737,7 @@ export function EaControlScreen() {
         botName={activeEa?.name}
         engineRunning={autoEngineOpen}
         historyTick={historyTick}
+        onBotImageError={onPictureError}
       />
 
       <Modal
@@ -757,7 +748,12 @@ export function EaControlScreen() {
       >
         <View style={styles.modalBackdrop}>
           {/* Settings sheets keep the same blurred EA wallpaper behind glass. */}
-          <EaBlurWallpaper source={eaPicture} uri={rawPictureUri} darken={0.2} />
+          <EaBlurWallpaper
+            source={eaPicture}
+            uri={rawPictureUri}
+            onError={onPictureError}
+            darken={0.2}
+          />
           <Glass
             accent={accent}
             style={styles.sheet}
