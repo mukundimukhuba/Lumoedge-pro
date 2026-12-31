@@ -49,7 +49,8 @@ import {
   putEaBrandingRemote,
   validateLicenseRemote,
 } from './licenses/remoteApi';
-import { getOrCreateDeviceId } from './deviceId';
+import { ensureDeviceId, getOrCreateDeviceId } from './deviceId';
+import { Platform } from 'react-native';
 import {
   canManageEa,
   isSuperAdminEmail,
@@ -191,6 +192,8 @@ export type ActiveEaSession = {
   pictureUri: string | null;
   symbols: string[];
   activatedAt: string;
+  /** Device id used at activate — validate polls must reuse this bind. */
+  deviceId?: string | null;
 };
 
 export const SYMBOLS = [
@@ -1236,6 +1239,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           ? session.symbols
           : live.symbols || [],
         activatedAt: session?.activatedAt || new Date().toISOString(),
+        deviceId: session?.deviceId || null,
       };
       setActiveEa(nextSession);
       await persistActiveSession(nextSession);
@@ -1559,6 +1563,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
 
     // Server device bind — one email = one active device.
+    let boundDeviceId: string | null = null;
     if (clientEmail) {
       const deviceId = await getOrCreateDeviceId();
       const bound = await activateLicenseRemote({
@@ -1576,6 +1581,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
               : 'Could not activate license on this device'),
         };
       }
+      boundDeviceId = bound.deviceId || deviceId;
+      await ensureDeviceId(boundDeviceId);
     }
 
     const activatedAt = new Date().toISOString();
@@ -1583,6 +1590,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       ...found.key,
       status: 'active',
       activatedAt,
+      deviceId: boundDeviceId,
     };
 
     // Recover logo from vault when catalog/remote stripped data: URLs.
@@ -1620,7 +1628,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       nextEas.find((e) => e.id === activatedKey.eaId) || null;
 
     // Strict key → EA mapping (snapshot + matching eaId only).
-    let session = sessionFromLicenseKey(activatedKey, nextEas);
+    let session: ActiveEaSession = {
+      ...sessionFromLicenseKey(activatedKey, nextEas),
+      deviceId: boundDeviceId,
+    };
     if (!session.pictureUri) {
       const vaultPic =
         (await vaultGetPicture(eaPictureVaultKey(session.eaId))) ||
@@ -1673,60 +1684,107 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // When mentor deletes/revokes a key, kick the client off the EA immediately
-  // and force subscription again. Soft/API failures must never wipe AccessGate.
+  // When mentor deletes/revokes a key, kick the client off the EA after
+  // confirmed denies. Soft/API failures must never wipe AccessGate.
   // Other-device exclusivity only drops the EA — keep Access and show a clear
   // linked-elsewhere notice (no automatic takeover / "Use this device").
+  //
+  // Random kick guard:
+  // - Reuse the activate-time deviceId (heal install storage if it drifted).
+  // - Require two consecutive definitive denies before dropping EA / Access
+  //   so a single poll blip or device-id race cannot boot a live user.
   useEffect(() => {
-    if (!activeEa?.licenseKey) return;
+    const licenseKey = activeEa?.licenseKey;
+    if (!licenseKey) return;
     const email = eaAccess?.email?.trim().toLowerCase() || '';
     if (!email) return;
     let cancelled = false;
+    let pendingDenyCode: string | null = null;
     const kick = async () => {
       try {
-        const deviceId = await getOrCreateDeviceId();
+        const session = activeEaRef.current;
+        if (!session?.licenseKey) return;
+        const sessionDevice = String(session.deviceId || '').trim();
+        const deviceId = sessionDevice
+          ? await ensureDeviceId(sessionDevice)
+          : await getOrCreateDeviceId();
+        // Persist bind onto older sessions that predate deviceId on ActiveEaSession.
+        if (!sessionDevice && deviceId) {
+          const next = { ...session, deviceId };
+          setActiveEa(next);
+          void persistActiveSession(next);
+        }
         const res = await validateLicenseRemote({
-          key: activeEa.licenseKey,
+          key: session.licenseKey,
           email,
           deviceId,
         });
         if (cancelled) return;
-        if (res.access) return;
+        if (res.access) {
+          pendingDenyCode = null;
+          return;
+        }
+        const code = res.code ? String(res.code) : '';
+        // Missing / unknown codes are soft — never treat as revoke.
+        const definitive =
+          Boolean(code) &&
+          (LICENSE_SESSION_WIPE_CODES.has(code) ||
+            code === LICENSE_OTHER_DEVICE_CODE);
+        if (!definitive) {
+          pendingDenyCode = null;
+          return;
+        }
+        if (pendingDenyCode !== code) {
+          // First strike — wait for the next poll to confirm.
+          pendingDenyCode = code;
+          return;
+        }
+        pendingDenyCode = null;
         await AsyncStorage.removeItem(ACTIVE_EA_KEY);
         setActiveEa(null);
         setStatus('stopped');
-        const code = res.code ? String(res.code) : '';
         if (code === LICENSE_OTHER_DEVICE_CODE) {
           setLicenseDeviceNotice(
             'Email already linked to another device. Use the original phone, or ask Super Admin to clear the device bind.',
           );
           return;
         }
-        if (LICENSE_SESSION_WIPE_CODES.has(code) || !code) {
+        if (LICENSE_SESSION_WIPE_CODES.has(code)) {
           await clearClientAccessSession({ keepSubscriptionRecord: false });
         }
       } catch {
         /* network — keep session */
+        pendingDenyCode = null;
       }
     };
     void kick();
     const timer = setInterval(() => {
       void kick();
-    }, 12_000);
+    }, 30_000);
     const onFocus = () => {
       void kick();
     };
-    if (typeof window !== 'undefined') {
+    const canListen =
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      typeof window.addEventListener === 'function';
+    if (canListen) {
       window.addEventListener('focus', onFocus);
     }
     return () => {
       cancelled = true;
       clearInterval(timer);
-      if (typeof window !== 'undefined') {
+      if (canListen) {
         window.removeEventListener('focus', onFocus);
       }
     };
-  }, [activeEa?.licenseKey, eaAccess?.email, clearClientAccessSession]);
+  }, [
+    activeEa?.licenseKey,
+    activeEa?.deviceId,
+    eaAccess?.email,
+    clearClientAccessSession,
+    persistActiveSession,
+  ]);
 
   const value = useMemo(
     () => ({
