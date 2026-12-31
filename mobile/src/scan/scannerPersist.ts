@@ -1,12 +1,13 @@
 /**
  * Chart Scanner persistence: Auto Open Trades toggle, scan history,
- * daily quota — reset at 00:00 Africa/Johannesburg.
+ * daily quota — 5 scans/day, reset at 00:00 Africa/Johannesburg.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const SCANNER_STORE_KEY = 'edges-chart-scanner-v1';
 export const SCANNER_TZ = 'Africa/Johannesburg';
-export const DEFAULT_SCANS_PER_DAY = 12;
+/** Daily scan allowance; badge shows remaining. Resets on JHB calendar day. */
+export const DEFAULT_SCANS_PER_DAY = 5;
 export const MAX_SCAN_HISTORY = 24;
 
 export type PersistedHistoryEntry = {
